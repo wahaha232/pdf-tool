@@ -3,6 +3,7 @@
 import argparse
 import io
 import json
+import os
 import sys
 
 from .config import default_config_path, load_config
@@ -23,6 +24,19 @@ def _self_check(config):
                                                    allow=pikepdf.Permissions(extract=False)))
     with pikepdf.open(io.BytesIO(locked.getvalue())) as reopened:
         unlock_ok = reopened.is_encrypted and not reopened.allow.extract
+    # 有 Ghostscript 時實際跑一次壓縮；「壓縮後變大而保留原檔」也代表 Ghostscript 正常執行。
+    gs_ran = None
+    if config["ghostscript_available"]:
+        import tempfile
+
+        from .compress import compress_pdf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "check.pdf")
+            pdf.save(src)
+            result = compress_pdf(src, os.path.join(tmp, "out.pdf"), "recommended",
+                                  config["ghostscript_path"], timeout=60)
+            gs_ran = bool(result["ok"] or result["bigger"])
     return {
         "ok": True,
         "frozen": bool(getattr(sys, "frozen", False)),
@@ -34,6 +48,7 @@ def _self_check(config):
         "pikepdf": pikepdf.__version__,
         "pikepdf_roundtrip_bytes": len(buffer.getvalue()),
         "encryption_roundtrip": unlock_ok,
+        "ghostscript_ran": gs_ran,
     }
 
 

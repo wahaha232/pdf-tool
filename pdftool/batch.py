@@ -11,10 +11,12 @@ from .pdfops import PasswordIncorrectError, PdfToolError, inspect_pdf, unlock_pd
 
 
 class BatchRunner:
-    def __init__(self, config, cancel_event, emit):
+    def __init__(self, config, cancel_event, emit, output_dir=None):
         self.config = config
         self.cancel = cancel_event
         self.emit = emit
+        # None：輸出檔放在原檔旁邊；否則全部輸出到這個資料夾。
+        self.output_dir = output_dir
 
     def run(self, action, files, level=None, password_provider=None):
         total = len(files)
@@ -62,7 +64,7 @@ class BatchRunner:
         started = time.monotonic()
         try:
             before = os.path.getsize(path)
-            dst = build_output_path(path, "compressed")
+            dst = build_output_path(path, "compressed", self.output_dir)
             result = compress_pdf(
                 path,
                 dst,
@@ -128,7 +130,7 @@ class BatchRunner:
                     status="已取消",
                     message="未提供開啟密碼",
                 )
-        dst = build_output_path(path, "unlocked")
+        dst = build_output_path(path, "unlocked", self.output_dir)
         started = time.monotonic()
         try:
             unlock_pdf(path, dst, password)

@@ -1,6 +1,7 @@
 """自動尋找 Ghostscript 執行檔。
 
-依序檢查：PATH、Windows 登錄檔、Program Files\\gs\\gs*\\bin、常用的自訂安裝位置。
+依序檢查：程式內建（打包時用 --bundle-gs 放進 ghostscript\\bin）、PATH、Windows 登錄檔、
+Program Files\\gs\\gs*\\bin、常用的自訂安裝位置。
 每一類都優先使用 64 位元版（gswin64c.exe），同一類有多個版本時取最新版。
 """
 
@@ -12,6 +13,14 @@ import shutil
 EXE_NAMES = ("gswin64c.exe", "gswin32c.exe")
 REGISTRY_KEYS = ("SOFTWARE\\GPL Ghostscript", "SOFTWARE\\Artifex Ghostscript")
 FIXED_DIRS = ("D:\\Ghostscript\\bin", "C:\\Ghostscript\\bin")
+BUNDLED_SUBDIR = os.path.join("ghostscript", "bin")
+
+
+def bundled_dir():
+    """內建 Ghostscript 的位置：程式資料夾（exe 旁邊或專案根目錄）底下的 ghostscript\\bin。"""
+    from .config import app_dir  # config 也匯入本模組，延後匯入避免循環
+
+    return os.path.join(app_dir(), BUNDLED_SUBDIR)
 
 
 def _version_key(text):
@@ -73,8 +82,11 @@ def program_files_dirs(env=None):
 
 
 def find_ghostscript(which=shutil.which, registry=registry_dirs, program_files=program_files_dirs,
-                     fixed_dirs=FIXED_DIRS):
+                     fixed_dirs=FIXED_DIRS, bundled=bundled_dir):
     """回傳找到的 Ghostscript 執行檔完整路徑；找不到就回傳 None。"""
+    path = _exe_in(bundled()) if bundled else None
+    if path:
+        return path
     for name in EXE_NAMES:
         path = which(name)
         if path and os.path.isfile(path):

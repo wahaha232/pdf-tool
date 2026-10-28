@@ -4,7 +4,7 @@ import json
 import os
 import sys
 
-from .gsfind import find_ghostscript
+from .gsfind import bundled_dir, find_ghostscript
 
 DEFAULT_TIMEOUT = 300
 CONFIG_NAME = "config.json"
@@ -108,7 +108,8 @@ def load_config(path, finder=find_ghostscript):
         found = finder() if finder else None
         if found:
             config["ghostscript_path"] = found
-            config["ghostscript_source"] = "auto"
+            in_bundle = os.path.normcase(os.path.dirname(found)) == os.path.normcase(bundled_dir())
+            config["ghostscript_source"] = "bundled" if in_bundle else "auto"
             if configured:
                 config["warnings"].append(f"設定的 Ghostscript 路徑不存在（{configured}），已自動改用 {found}")
         else:

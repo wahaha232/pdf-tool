@@ -10,6 +10,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from ._local.gsver import parse_gs_version
 from .batch import BatchRunner
 from .config import LEVELS, LEVEL_LABELS, default_config_path, load_config
+from .paths import expand_pdf_paths
 from .signature import has_digital_signature
 
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -38,6 +39,10 @@ class PdfToolApp:
         self._busy = False
         self.level_var = tk.StringVar(value=config.get("default_level", "recommended"))
         self.status_var = tk.StringVar(value="")
+        # "beside"：輸出放在原檔旁邊；"folder"：全部輸出到 self._output_dir。
+        self.output_mode = tk.StringVar(value="beside")
+        self._output_dir = None
+        self.output_dir_var = tk.StringVar(value="（尚未選擇）")
         self._build()
         self._refresh_gs_state()
         self.root.after(100, self._pump)
@@ -61,6 +66,9 @@ class PdfToolApp:
         toolbar = ttk.Frame(files_frame)
         toolbar.grid(row=0, column=0, sticky="ew")
         ttk.Button(toolbar, text="選擇檔案", command=self._choose_files).pack(side="left")
+        ttk.Button(toolbar, text="加入資料夾", command=self._choose_folder).pack(
+            side="left", padx=(6, 0)
+        )
         ttk.Button(toolbar, text="移除所選", command=self._remove_selected).pack(
             side="left", padx=(6, 0)
         )
@@ -68,9 +76,9 @@ class PdfToolApp:
             side="left", padx=(6, 0)
         )
         hint = (
-            "（可直接將 PDF 拖放到清單）"
+            "（可直接將 PDF 或資料夾拖放到清單，資料夾會連同子資料夾一起加入）"
             if DND_AVAILABLE
-            else "（此環境不支援拖放，請使用「選擇檔案」）"
+            else "（此環境不支援拖放，請使用「選擇檔案」或「加入資料夾」）"
         )
         ttk.Label(toolbar, text=hint, foreground="#666666").pack(side="left", padx=(10, 0))
 
@@ -89,7 +97,7 @@ class PdfToolApp:
             self.file_list.drop_target_register(DND_FILES)
             self.file_list.dnd_bind("<<Drop>>", self._on_drop)
 
-        level_frame = ttk.LabelFrame(main, text="壓縮等級", padding=8)
+        level_frame = ttk.LabelFrame(main, text="壓縮等級與輸出位置", padding=8)
         level_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
         for index, key in enumerate(("extreme", "recommended", "low")):
             ttk.Radiobutton(
@@ -103,6 +111,27 @@ class PdfToolApp:
             text="預設為「建議」；等級越低，壓縮後的畫質越好、檔案越大。",
             foreground="#666666",
         ).grid(row=0, column=3, sticky="w")
+
+        output_frame = ttk.Frame(level_frame)
+        output_frame.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(8, 0))
+        output_frame.columnconfigure(4, weight=1)
+        ttk.Label(output_frame, text="輸出位置：").grid(row=0, column=0, sticky="w")
+        ttk.Radiobutton(
+            output_frame, text="原檔旁邊", value="beside", variable=self.output_mode
+        ).grid(row=0, column=1, padx=(0, 12), sticky="w")
+        ttk.Radiobutton(
+            output_frame,
+            text="指定資料夾",
+            value="folder",
+            variable=self.output_mode,
+            command=self._ensure_output_dir,
+        ).grid(row=0, column=2, sticky="w")
+        ttk.Button(output_frame, text="選擇…", command=self._choose_output_dir).grid(
+            row=0, column=3, padx=(6, 8), sticky="w"
+        )
+        ttk.Label(output_frame, textvariable=self.output_dir_var, foreground="#666666").grid(
+            row=0, column=4, sticky="w"
+        )
 
         action_frame = ttk.Frame(main)
         action_frame.grid(row=2, column=0, sticky="ew", pady=(0, 6))
@@ -178,7 +207,9 @@ class PdfToolApp:
 
     def _refresh_gs_state(self):
         if self.config.get("ghostscript_available"):
-            found_by = "自動偵測" if self.config.get("ghostscript_source") == "auto" else "設定檔"
+            found_by = {"bundled": "程式內建", "auto": "自動偵測"}.get(
+                self.config.get("ghostscript_source"), "設定檔"
+            )
             self.gs_label.configure(
                 text=f"{self._gs_version_text()}，{found_by}",
                 foreground="#1b5e20",
@@ -204,24 +235,56 @@ class PdfToolApp:
         )
         self._add_paths(paths)
 
+    def _choose_folder(self):
+        folder = filedialog.askdirectory(parent=self.root, title="選擇要加入的資料夾（含子資料夾）")
+        if folder:
+            self._add_paths([folder])
+
+    def _choose_output_dir(self):
+        folder = filedialog.askdirectory(parent=self.root, title="選擇輸出資料夾")
+        if folder:
+            self._output_dir = os.path.normpath(folder)
+            self.output_dir_var.set(self._output_dir)
+            self.output_mode.set("folder")
+        elif self._output_dir is None:
+            self.output_mode.set("beside")
+
+    def _ensure_output_dir(self):
+        if self._output_dir is None:
+            self._choose_output_dir()
+
+    def _target_output_dir(self):
+        """回傳輸出資料夾；選了「指定資料夾」但資料夾不能用時回傳 False。"""
+        if self.output_mode.get() != "folder":
+            return None
+        if not self._output_dir or not os.path.isdir(self._output_dir):
+            messagebox.showerror(
+                "輸出資料夾",
+                "請先選擇一個存在的輸出資料夾，或改成「原檔旁邊」。",
+                parent=self.root,
+            )
+            return False
+        return self._output_dir
+
     def _on_drop(self, event):
         paths = self.root.tk.splitlist(event.data)
         self._add_paths(paths)
 
     def _add_paths(self, paths):
         existing = set(self.file_list.get(0, "end"))
+        found, skipped = expand_pdf_paths(paths)
         added = 0
-        for raw in paths:
-            path = os.path.normpath(str(raw))
-            if not os.path.isfile(path) or not path.lower().endswith(".pdf"):
-                continue
+        for path in found:
             if path in existing:
                 continue
             self.file_list.insert("end", path)
             existing.add(path)
             added += 1
-        if added:
-            self.status_var.set(f"已加入 {added} 個檔案")
+        message = f"已加入 {added} 個檔案"
+        if skipped:
+            message += f"；略過 {skipped} 個本程式產生的輸出檔（_compressed／_unlocked）"
+        if added or skipped:
+            self.status_var.set(message)
 
     def _remove_selected(self):
         for index in reversed(self.file_list.curselection()):
@@ -284,6 +347,9 @@ class PdfToolApp:
     def _start(self, action, files, level):
         if self._busy:
             return
+        output_dir = self._target_output_dir()
+        if output_dir is False:
+            return
         self._busy = True
         self._cancel.clear()
         for button in self._action_buttons:
@@ -292,13 +358,13 @@ class PdfToolApp:
         self.progress.configure(maximum=len(files), value=0)
         self.status_var.set(f"處理中（0/{len(files)}）…")
         self._worker = threading.Thread(
-            target=self._run, args=(action, files, level), daemon=True
+            target=self._run, args=(action, files, level, output_dir), daemon=True
         )
         self._worker.start()
 
-    def _run(self, action, files, level):
+    def _run(self, action, files, level, output_dir=None):
         try:
-            runner = BatchRunner(self.config, self._cancel, self._queue.put)
+            runner = BatchRunner(self.config, self._cancel, self._queue.put, output_dir)
             summary = runner.run(
                 action, files, level=level, password_provider=self._ask_password
             )

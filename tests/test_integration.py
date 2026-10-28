@@ -168,6 +168,25 @@ class BatchRunnerTests(unittest.TestCase):
             self.assertFalse(pdf.is_encrypted)
         self.assertEqual(self._read_bytes(src), original)
 
+    def test_batch_unlock_folder_into_output_dir(self):
+        from pdftool.paths import expand_pdf_paths
+
+        folder = os.path.join(self.tmp.name, "batch_in")
+        os.makedirs(os.path.join(folder, "sub"), exist_ok=True)
+        shutil.copy2(os.path.join(self.testdata, "copy_locked_rc4.pdf"), os.path.join(folder, "a.pdf"))
+        shutil.copy2(os.path.join(self.testdata, "copy_locked_aes256.pdf"), os.path.join(folder, "sub", "a.pdf"))
+        out = os.path.join(self.tmp.name, "batch_out")
+        os.makedirs(out, exist_ok=True)
+        files, skipped = expand_pdf_paths([folder])
+        self.assertEqual((len(files), skipped), (2, 0))
+        events = []
+        config = {"ghostscript_path": "", "timeout_seconds": 10}
+        summary = BatchRunner(config, threading.Event(), events.append, out).run("unlock", files)
+        self.assertEqual(summary["ok"], 2)
+        # 兩個子資料夾裡同名的 a.pdf 不能互相覆蓋。
+        self.assertEqual(sorted(os.listdir(out)), ["a_unlocked(1).pdf", "a_unlocked.pdf"])
+        self.assertEqual(sorted(os.listdir(folder)), ["a.pdf", "sub"])
+
     def test_compress_missing_ghostscript_fails_gracefully(self):
         src = self._copy("plain.pdf")
         events = []

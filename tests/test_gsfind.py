@@ -20,16 +20,28 @@ class FindGhostscriptTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = self.tmp.name
 
-    def _find(self, which=None, registry=(), program_files=(), fixed=()):
+    def _find(self, which=None, registry=(), program_files=(), fixed=(), bundled=None):
         return gsfind.find_ghostscript(
             which=which or (lambda name: None),
             registry=lambda: list(registry),
             program_files=lambda: list(program_files),
             fixed_dirs=fixed,
+            bundled=lambda: bundled or os.path.join(self.root, "no-bundle"),
         )
 
     def test_nothing_found(self):
         self.assertIsNone(self._find(fixed=[os.path.join(self.root, "none")]))
+
+    def test_bundled_wins_over_everything(self):
+        bundled = _touch(os.path.join(self.root, "app", "ghostscript", "bin", "gswin64c.exe"))
+        on_path = _touch(os.path.join(self.root, "path", "gswin64c.exe"))
+        found = self._find(which=lambda name: on_path, bundled=os.path.dirname(bundled))
+        self.assertEqual(found, bundled)
+
+    def test_bundled_dir_is_next_to_app(self):
+        from pdftool.config import app_dir
+
+        self.assertEqual(gsfind.bundled_dir(), os.path.join(app_dir(), "ghostscript", "bin"))
 
     def test_path_wins(self):
         exe = _touch(os.path.join(self.root, "path", "gswin64c.exe"))

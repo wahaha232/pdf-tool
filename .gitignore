@@ -11,3 +11,4 @@ config.json
 build/
 dist/
 *.spec.bak
+ghostscript/
