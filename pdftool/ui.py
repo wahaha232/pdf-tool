@@ -9,7 +9,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from ._local.gsver import parse_gs_version
 from .batch import BatchRunner
-from .config import LEVELS, LEVEL_LABELS, load_config
+from .config import LEVELS, LEVEL_LABELS, default_config_path, load_config
 from .signature import has_digital_signature
 
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -20,10 +20,6 @@ try:
     DND_AVAILABLE = True
 except Exception:
     DND_AVAILABLE = False
-
-
-def project_root():
-    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def create_root():
@@ -182,15 +178,16 @@ class PdfToolApp:
 
     def _refresh_gs_state(self):
         if self.config.get("ghostscript_available"):
+            found_by = "自動偵測" if self.config.get("ghostscript_source") == "auto" else "設定檔"
             self.gs_label.configure(
-                text=self._gs_version_text(),
+                text=f"{self._gs_version_text()}，{found_by}",
                 foreground="#1b5e20",
             )
         else:
             self.gs_label.configure(
                 text=(
                     "找不到 Ghostscript，壓縮功能已停用；解除複製限制仍可使用。"
-                    f"（設定路徑：{self.config['ghostscript_path']}）"
+                    f"請安裝 Ghostscript，或在 {self.config.get('config_path') or 'config.json'} 設定 ghostscript_path。"
                 ),
                 foreground="#b71c1c",
             )
@@ -263,7 +260,7 @@ class PdfToolApp:
         if not self.config.get("ghostscript_available"):
             messagebox.showerror(
                 "無法壓縮",
-                "找不到 Ghostscript。請確認 config.json 的 ghostscript_path 後重新啟動程式。",
+                "找不到 Ghostscript。請安裝 Ghostscript，或在 config.json 設定 ghostscript_path，然後重新啟動程式。",
                 parent=self.root,
             )
             return
@@ -388,8 +385,7 @@ class PdfToolApp:
 
 
 def main():
-    config_path = os.path.join(project_root(), "config.json")
-    config = load_config(config_path)
+    config = load_config(default_config_path())
     root = create_root()
     PdfToolApp(root, config)
     root.mainloop()

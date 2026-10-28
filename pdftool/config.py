@@ -2,9 +2,12 @@
 
 import json
 import os
+import sys
 
-DEFAULT_GS_PATH = r"C:\Program Files\gs\gs10.04.0\bin\gswin64c.exe"
+from .gsfind import find_ghostscript
+
 DEFAULT_TIMEOUT = 300
+CONFIG_NAME = "config.json"
 
 LEVELS = {
     "extreme": "/screen",
@@ -41,9 +44,22 @@ def normalize_level(level):
     return key
 
 
-def load_config(path):
+def app_dir():
+    """設定檔所在的資料夾：打包成 exe 時是 exe 旁邊，原始碼執行時是專案根目錄。"""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def default_config_path():
+    return os.path.join(app_dir(), CONFIG_NAME)
+
+
+def load_config(path, finder=find_ghostscript):
+    """讀取設定檔。ghostscript_path 沒有設定或路徑無效時，用 finder 自動尋找。"""
     config = {
-        "ghostscript_path": DEFAULT_GS_PATH,
+        "ghostscript_path": "",
+        "ghostscript_source": None,
         "default_level": "recommended",
         "timeout_seconds": DEFAULT_TIMEOUT,
         "ghostscript_available": False,
@@ -60,14 +76,13 @@ def load_config(path):
                 raw = {}
         except (OSError, ValueError) as exc:
             config["warnings"].append(f"無法讀取設定檔，改用預設值：{exc}")
-    else:
-        config["warnings"].append("找不到設定檔，使用預設值")
+    # 沒有設定檔是正常的：Ghostscript 會自動尋找，其他項目用預設值。
 
-    gs_path = raw.get("ghostscript_path")
-    if isinstance(gs_path, str) and gs_path.strip():
-        config["ghostscript_path"] = gs_path.strip()
-    elif gs_path is not None:
-        config["warnings"].append("ghostscript_path 格式不正確，使用預設路徑")
+    configured = raw.get("ghostscript_path")
+    if configured is not None and not isinstance(configured, str):
+        config["warnings"].append("ghostscript_path 格式不正確，改為自動尋找")
+        configured = None
+    configured = (configured or "").strip()
 
     level = raw.get("default_level")
     if level is not None:
@@ -86,11 +101,21 @@ def load_config(path):
         except (TypeError, ValueError):
             config["warnings"].append(f"timeout_seconds 不正確（{timeout}），改用 {DEFAULT_TIMEOUT} 秒")
 
-    config["ghostscript_available"] = bool(config["ghostscript_path"]) and os.path.isfile(
-        config["ghostscript_path"]
-    )
-    if not config["ghostscript_available"]:
-        config["warnings"].append(
-            f"找不到 Ghostscript 執行檔：{config['ghostscript_path']}，壓縮功能無法使用"
-        )
+    if configured and os.path.isfile(configured):
+        config["ghostscript_path"] = configured
+        config["ghostscript_source"] = "config"
+    else:
+        found = finder() if finder else None
+        if found:
+            config["ghostscript_path"] = found
+            config["ghostscript_source"] = "auto"
+            if configured:
+                config["warnings"].append(f"設定的 Ghostscript 路徑不存在（{configured}），已自動改用 {found}")
+        else:
+            config["ghostscript_path"] = configured
+            config["warnings"].append(
+                "找不到 Ghostscript，壓縮功能無法使用"
+                + (f"（設定的路徑不存在：{configured}）" if configured else "")
+            )
+    config["ghostscript_available"] = config["ghostscript_source"] is not None
     return config

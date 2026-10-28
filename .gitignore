@@ -7,3 +7,7 @@ out/
 *.log
 testdata/*.pdf
 testdata/*.png
+config.json
+build/
+dist/
+*.spec.bak

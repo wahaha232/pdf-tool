@@ -17,35 +17,52 @@ Windows 桌面小工具，使用 Python 3.10 與 tkinter 開發。
   - `原檔名_unlocked.pdf`
   - 同名檔存在時依序加上 `(1)`、`(2)`。
 
-## 安裝
+## Ghostscript
 
-1. 安裝 Python 3.10（或更新版本）與 Ghostscript。
-   - Ghostscript 需自行安裝，本程式不會自動下載或安裝。
-   - 官方網站：https://ghostscript.com/releases/gsdnld.html
-2. 建立虛擬環境並安裝套件：
+壓縮功能需要 Ghostscript，請自行安裝，本程式不會自動下載或安裝。官方網站：https://ghostscript.com/releases/gsdnld.html
 
-   ```powershell
-   python -m venv .venv
-   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-   ```
+程式啟動時會**自動尋找** Ghostscript，依序檢查以下位置，找到就停：
 
-3. 編輯 `config.json`，把 `ghostscript_path` 指向實際的 `gswin64c.exe`：
+1. PATH 環境變數裡的 `gswin64c.exe` 或 `gswin32c.exe`。
+2. Windows 登錄檔中的 Ghostscript 安裝紀錄（`GPL Ghostscript`），有多個版本時用最新版。
+3. `C:\Program Files\gs\gs<版本>\bin`，有多個版本時用最新版。
+4. `D:\Ghostscript\bin`、`C:\Ghostscript\bin`。
 
-   ```json
-   {
-     "ghostscript_path": "C:\\Program Files\\gs\\gs10.04.0\\bin\\gswin64c.exe",
-     "default_level": "ebook",
-     "timeout_seconds": 300
-   }
-   ```
+找不到時，程式仍可啟動，但壓縮功能會停用並顯示提示；解除限制功能不受影響。
 
-   找不到 Ghostscript 時，程式仍可啟動，但壓縮功能會停用並顯示提示；解除限制功能不受影響。
+## 設定檔（選用）
+
+一般不需要設定檔。要自訂時，把 `config.example.json` 複製成 `config.json`，放在程式旁邊：原始碼版放在專案根目錄，exe 版放在 `PDFTool.exe` 旁邊。
+
+```json
+{
+  "ghostscript_path": "",
+  "default_level": "recommended",
+  "timeout_seconds": 300
+}
+```
+
+- `ghostscript_path`：留空就自動尋找。填了但路徑不存在時，會改用自動尋找的結果，並在狀態列提示。
+- `default_level`：預設壓縮等級，可以填 `extreme`、`recommended`、`low`，也接受 `screen`、`ebook`、`printer`。
+- `timeout_seconds`：單一檔案的壓縮逾時秒數。
+
+`config.json` 不納入版控，每台電腦可以各自設定。
 
 ## 使用
 
+### 方式一：exe 版（不需要 Python）
+
+雙擊 `dist\PDFTool\PDFTool.exe`。整個 `PDFTool` 資料夾要一起保留或複製，`_internal` 子資料夾不能刪。
+
+### 方式二：從原始碼執行
+
 ```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m pdftool
 ```
+
+### 操作
 
 - 以「選擇檔案」加入 PDF，或直接將檔案拖放到清單。
 - 選擇壓縮等級後按「壓縮所選檔案」；或按「解除複製限制」。
@@ -63,6 +80,18 @@ Windows 桌面小工具，使用 Python 3.10 與 tkinter 開發。
 ```powershell
 .\.venv\Scripts\python.exe testdata\make_testdata.py
 ```
+
+## 打包成 exe
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install pyinstaller
+.\.venv\Scripts\python.exe scripts\build_exe.py
+```
+
+- **輸出位置**：`dist\PDFTool\`，資料夾約 60 MB。
+- **自動驗證**：打包完會用 `--self-check` 檢查 exe 能不能啟動，以及 pikepdf、加密支援、拖放功能是否都有包進去，任一項失敗就會報錯。
+- **桌面捷徑**：加上 `--shortcut` 會在桌面建立捷徑；加上 `--skip-build` 則只做驗證、不重新打包。
+- **不包含 Ghostscript**：Ghostscript 的授權和體積都不適合包進去，程式會在執行時自動尋找。
 
 ## 授權說明
 

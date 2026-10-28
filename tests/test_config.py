@@ -6,7 +6,12 @@ import unittest
 
 from support import PROJECT  # noqa: F401
 
-from pdftool.config import DEFAULT_GS_PATH, load_config, normalize_level
+from pdftool.config import load_config as _load_config, normalize_level
+
+
+def load_config(path, found=None):
+    """Never search the real machine: Ghostscript is "found" only when a test says so."""
+    return _load_config(path, finder=lambda: found)
 
 
 class LoadConfigTests(unittest.TestCase):
@@ -24,9 +29,36 @@ class LoadConfigTests(unittest.TestCase):
         config = load_config(os.path.join(self.tmp.name, "none.json"))
         self.assertEqual(config["default_level"], "recommended")
         self.assertEqual(config["timeout_seconds"], 300)
-        self.assertEqual(config["ghostscript_path"], DEFAULT_GS_PATH)
+        self.assertEqual(config["ghostscript_path"], "")
         self.assertFalse(config["ghostscript_available"])
-        self.assertTrue(config["warnings"])
+        self.assertEqual(config["warnings"], ["找不到 Ghostscript，壓縮功能無法使用"])
+
+    def test_missing_file_auto_detects(self):
+        config = load_config(os.path.join(self.tmp.name, "none.json"), found=sys.executable)
+        self.assertTrue(config["ghostscript_available"])
+        self.assertEqual(config["ghostscript_path"], sys.executable)
+        self.assertEqual(config["ghostscript_source"], "auto")
+        self.assertEqual(config["warnings"], [])
+
+    def test_invalid_configured_path_falls_back_to_detection(self):
+        missing = os.path.join(self.tmp.name, "nope.exe")
+        path = self._write(json.dumps({"ghostscript_path": missing}))
+        config = load_config(path, found=sys.executable)
+        self.assertTrue(config["ghostscript_available"])
+        self.assertEqual(config["ghostscript_path"], sys.executable)
+        self.assertEqual(config["ghostscript_source"], "auto")
+        self.assertIn(missing, config["warnings"][0])
+
+    def test_valid_configured_path_skips_detection(self):
+        path = self._write(json.dumps({"ghostscript_path": sys.executable}))
+        config = _load_config(path, finder=lambda: self.fail("finder should not run"))
+        self.assertEqual(config["ghostscript_source"], "config")
+
+    def test_non_string_path_warns_and_detects(self):
+        path = self._write(json.dumps({"ghostscript_path": 5}))
+        config = load_config(path, found=sys.executable)
+        self.assertEqual(config["ghostscript_source"], "auto")
+        self.assertTrue(any("格式不正確" in w for w in config["warnings"]))
 
     def test_partial_config_keeps_defaults(self):
         path = self._write(json.dumps({"default_level": "ebook"}))
@@ -57,6 +89,7 @@ class LoadConfigTests(unittest.TestCase):
         )
         config = load_config(path)
         self.assertFalse(config["ghostscript_available"])
+        self.assertIn("nope.exe", config["warnings"][-1])
 
     def test_invalid_level_and_timeout_fall_back(self):
         path = self._write(

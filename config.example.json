@@ -1,0 +1,6 @@
+{
+  "_說明": "複製成 config.json 才會生效。ghostscript_path 留空就會自動尋找 Ghostscript。",
+  "ghostscript_path": "",
+  "default_level": "recommended",
+  "timeout_seconds": 300
+}
