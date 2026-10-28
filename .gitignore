@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+*.part
+realdata/
+out/
+*.log
+testdata/*.pdf
+testdata/*.png
