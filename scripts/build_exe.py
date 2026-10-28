@@ -64,17 +64,22 @@ def bundle_ghostscript(source, dest_root):
     for name in GS_FILES:
         shutil.copy2(os.path.join(src_bin, name), os.path.join(dest_bin, name))
     try:
-        version = subprocess.run([os.path.join(dest_bin, GS_FILES[0]), "-version"],
-                                 capture_output=True, text=True, timeout=30).stdout.strip()
+        output = subprocess.run([os.path.join(dest_bin, GS_FILES[0]), "-version"],
+                                capture_output=True, text=True, timeout=30).stdout.strip()
+        version = output.splitlines()[0] if output else ""
     except (OSError, subprocess.SubprocessError):
         version = ""
+    # 安裝版的授權全文在 doc\COPYING；也檢查安裝根目錄。
     install_root = os.path.dirname(src_bin)
     copied = []
-    for name in sorted(os.listdir(install_root)):
-        path = os.path.join(install_root, name)
-        if name.upper().startswith(("LICENSE", "COPYING")) and os.path.isfile(path):
-            shutil.copy2(path, os.path.join(gs_root, name))
-            copied.append(name)
+    for folder in (install_root, os.path.join(install_root, "doc")):
+        if not os.path.isdir(folder):
+            continue
+        for name in sorted(os.listdir(folder)):
+            path = os.path.join(folder, name)
+            if name.upper().startswith(("LICENSE", "COPYING")) and os.path.isfile(path) and name not in copied:
+                shutil.copy2(path, os.path.join(gs_root, name))
+                copied.append(name)
     lines = [
         f"本資料夾內含 Ghostscript（{version or '版本不明'}），取自 {src_bin}。",
         "Ghostscript 由 Artifex Software 以 GNU Affero General Public License（AGPL）v3 授權。",

@@ -39,6 +39,13 @@ class BundleGhostscriptTests(unittest.TestCase):
         self.assertIn("AGPL", notice)
         self.assertIn("LICENSE", notice)
 
+    def test_copying_from_doc_folder(self):
+        exe = _touch(os.path.join(self.install, "bin", "gswin64c.exe"))
+        _touch(os.path.join(self.install, "bin", "gsdll64.dll"))
+        _touch(os.path.join(self.install, "doc", "COPYING"), b"AGPL text")
+        build_exe.bundle_ghostscript(exe, self.dist)
+        self.assertTrue(os.path.isfile(os.path.join(self.dist, "ghostscript", "COPYING")))
+
     def test_accepts_bin_folder(self):
         _touch(os.path.join(self.install, "bin", "gswin64c.exe"))
         _touch(os.path.join(self.install, "bin", "gsdll64.dll"))
