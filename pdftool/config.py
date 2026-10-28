@@ -55,8 +55,13 @@ def default_config_path():
     return os.path.join(app_dir(), CONFIG_NAME)
 
 
-def load_config(path, finder=find_ghostscript):
-    """讀取設定檔。ghostscript_path 沒有設定或路徑無效時，用 finder 自動尋找。"""
+def load_config(path, finder=find_ghostscript, ocr_finder="auto"):
+    """讀取設定檔。ghostscript_path 沒有設定或路徑無效時，用 finder 自動尋找。
+
+    ocr_finder 用來尋找 Tesseract；"auto" 表示用 ocr.find_tesseract，None 表示不找（測試用）。
+    """
+    if ocr_finder == "auto":
+        from .ocr import find_tesseract as ocr_finder
     config = {
         "ghostscript_path": "",
         "ghostscript_source": None,
@@ -119,4 +124,23 @@ def load_config(path, finder=find_ghostscript):
                 + (f"（設定的路徑不存在：{configured}）" if configured else "")
             )
     config["ghostscript_available"] = config["ghostscript_source"] is not None
+    _load_ocr(config, raw, ocr_finder)
     return config
+
+
+def _load_ocr(config, raw, ocr_finder):
+    """OCR 用的 Tesseract 與語言檔。缺少時只停用 OCR，不加警告（多數使用者不需要 OCR）。"""
+    from . import ocr  # ocr 會匯入本模組，延後匯入避免循環
+
+    configured = raw.get("tesseract_path")
+    exe = configured if isinstance(configured, str) and os.path.isfile(configured) else None
+    if exe is None and ocr_finder:
+        exe = ocr_finder()
+    tessdata = ocr.find_tessdata(exe) if exe else None
+    config["tesseract_path"] = exe or ""
+    config["tessdata_dir"] = tessdata or ""
+    config["ocr_languages"] = ocr.available_languages(tessdata)
+    config["ocr_available"] = bool(exe and config["ocr_languages"])
+    config["tesseract_bundled"] = bool(
+        exe and os.path.normcase(os.path.dirname(exe)) == os.path.normcase(ocr.bundled_tesseract_dir())
+    )

@@ -5,8 +5,12 @@
     .venv\\Scripts\\python.exe scripts\\build_exe.py
     .venv\\Scripts\\python.exe scripts\\build_exe.py --shortcut   # 另外在桌面建立捷徑
     .venv\\Scripts\\python.exe scripts\\build_exe.py --bundle-gs  # 一起包進本機的 Ghostscript
+    .venv\\Scripts\\python.exe scripts\\build_exe.py --bundle-gs --bundle-ocr  # 再包進 Tesseract OCR
 
 打包成資料夾（onedir）而不是單一 exe：啟動比較快，也不會每次解壓到暫存資料夾。
+--bundle-ocr 會把本機的 tesseract.exe 與它實際需要的 DLL（有安裝 pefile 時自動分析，
+否則複製全部 DLL）、語言檔（chi_tra、chi_sim、eng 與中文直書模型）、pdf.ttf 複製到
+dist\\PDFTool\\tesseract；語言檔優先取專案的 tessdata\\，沒有才用 Tesseract 安裝目錄的。
 預設不包 Ghostscript，由程式在執行時自動尋找。加上 --bundle-gs 會把本機安裝的
 gswin64c.exe 和 gsdll64.dll 複製到 dist\\PDFTool\\ghostscript\\bin，程式會優先使用它，
 這樣複製到沒有安裝 Ghostscript 的電腦也能壓縮。Ghostscript 是 AGPL 授權，會一起附上
@@ -39,8 +43,10 @@ def build():
         "--workpath", os.path.join(ROOT, "build"),
         "--specpath", os.path.join(ROOT, "build"),
         "--paths", ROOT,
-        # tkinterdnd2 的 tkdnd 函式庫是資料檔，PyInstaller 不會自動帶上。
+        # tkinterdnd2 的 tkdnd 函式庫、pypdfium2 的 pdfium.dll 都是資料檔，PyInstaller 不會自動帶上。
         "--collect-all", "tkinterdnd2",
+        "--collect-all", "pypdfium2",
+        "--collect-all", "pypdfium2_raw",
         os.path.join(ROOT, "scripts", "pdftool_entry.py"),
     ]
     subprocess.run(args, check=True, cwd=ROOT)
@@ -94,7 +100,71 @@ def bundle_ghostscript(source, dest_root):
     return dest_bin, version
 
 
-def self_check(expect_bundled=False):
+OCR_DATA = ("chi_tra", "chi_tra_vert", "chi_sim", "chi_sim_vert", "eng")
+
+
+def tesseract_dlls(exe):
+    """tesseract.exe 實際需要、而且放在同一個資料夾的 DLL。沒有 pefile 時回傳 None（改為全部複製）。"""
+    try:
+        import pefile
+    except ImportError:
+        return None
+    folder = os.path.dirname(exe)
+    local = {name.lower(): name for name in os.listdir(folder) if name.lower().endswith(".dll")}
+    needed, todo = set(), [os.path.basename(exe)]
+    while todo:
+        name = todo.pop()
+        pe = pefile.PE(os.path.join(folder, local.get(name.lower(), name)), fast_load=True)
+        pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
+        for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
+            dll = entry.dll.decode("ascii", "replace").lower()
+            if dll in local and dll not in needed:
+                needed.add(dll)
+                todo.append(dll)
+        pe.close()
+    return sorted(local[name] for name in needed)
+
+
+def bundle_tesseract(exe, tessdata_sources, dest_root):
+    """把 Tesseract、需要的 DLL、語言檔與授權說明複製到 dest_root\\tesseract。回傳 (資料夾, 語言清單)。"""
+    src_dir = os.path.dirname(exe)
+    dest = os.path.join(dest_root, "tesseract")
+    if os.path.isdir(dest):
+        shutil.rmtree(dest)
+    os.makedirs(os.path.join(dest, "tessdata"))
+    dlls = tesseract_dlls(exe)
+    if dlls is None:
+        dlls = [name for name in os.listdir(src_dir) if name.lower().endswith(".dll")]
+    for name in [os.path.basename(exe)] + dlls:
+        shutil.copy2(os.path.join(src_dir, name), os.path.join(dest, name))
+    copied = []
+    for name in OCR_DATA + ("pdf",):
+        filename = "pdf.ttf" if name == "pdf" else name + ".traineddata"
+        for folder in tessdata_sources:
+            path = os.path.join(folder, filename)
+            if os.path.isfile(path):
+                shutil.copy2(path, os.path.join(dest, "tessdata", filename))
+                copied.append(name)
+                break
+    missing = [name for name in OCR_DATA + ("pdf",) if name not in copied]
+    if missing:
+        raise SystemExit("找不到 OCR 資料檔：" + ", ".join(missing) + "（請放在專案的 tessdata\\ 資料夾）")
+    for name in ("LICENSE", "AUTHORS"):
+        path = os.path.join(src_dir, "doc", name)
+        if os.path.isfile(path):
+            shutil.copy2(path, os.path.join(dest, name))
+    with open(os.path.join(dest, "TESSERACT-NOTICE.txt"), "w", encoding="utf-8") as fh:
+        fh.write(
+            f"本資料夾內含 Tesseract OCR（取自 {src_dir}）及其相依函式庫。\n"
+            "Tesseract 採用 Apache License 2.0（見 LICENSE）；語言檔來自 github.com/tesseract-ocr/tessdata_best"
+            " 與 tessdata_fast（直書模型），同為 Apache License 2.0。\n"
+            "相依函式庫（Leptonica、libpng、libjpeg、libtiff、zlib 等）各有其開放原始碼授權，"
+            "請見 https://github.com/UB-Mannheim/tesseract 的說明。\n"
+        )
+    return dest, [name for name in OCR_DATA if not name.endswith("_vert")]
+
+
+def self_check(expect_bundled=False, expect_ocr=False):
     exe = os.path.join(DIST, NAME + ".exe")
     report = os.path.join(ROOT, "build", "self_check.json")
     if os.path.exists(report):
@@ -105,10 +175,12 @@ def self_check(expect_bundled=False):
     with open(report, encoding="utf-8") as fh:
         result = json.load(fh)
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    if not all(result.get(k) for k in ("ok", "frozen", "drag_and_drop", "encryption_roundtrip")):
+    if not all(result.get(k) for k in ("ok", "frozen", "drag_and_drop", "encryption_roundtrip", "render_ok")):
         raise SystemExit("自我檢查結果不完整，請看上面的內容")
     if expect_bundled and not (result.get("ghostscript_source") == "bundled" and result.get("ghostscript_ran")):
         raise SystemExit("exe 沒有使用內建的 Ghostscript，或內建的 Ghostscript 無法壓縮")
+    if expect_ocr and not (result.get("tesseract_bundled") and result.get("ocr_ran")):
+        raise SystemExit("exe 沒有使用內建的 Tesseract，或內建的 OCR 無法辨識文字")
     return exe
 
 
@@ -135,6 +207,10 @@ def main():
         "--bundle-gs", nargs="?", const="auto", default=None, metavar="GS",
         help="一起包進 Ghostscript；可指定 gswin64c.exe 或它的資料夾，不指定就用本機自動找到的那一份",
     )
+    parser.add_argument(
+        "--bundle-ocr", nargs="?", const="auto", default=None, metavar="TESSERACT",
+        help="一起包進 Tesseract OCR；可指定 tesseract.exe，不指定就用本機自動找到的那一份",
+    )
     args = parser.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -151,7 +227,19 @@ def main():
                 raise SystemExit("本機找不到 Ghostscript，請先安裝，或用 --bundle-gs <路徑> 指定")
         gs_bin, version = bundle_ghostscript(source, DIST)
         print(f"已內建 Ghostscript：{version}（{gs_bin}）")
-    exe = self_check(expect_bundled=bool(args.bundle_gs))
+    if args.bundle_ocr:
+        source = args.bundle_ocr
+        if source == "auto":
+            sys.path.insert(0, ROOT)
+            from pdftool.ocr import find_tesseract
+
+            source = find_tesseract(bundled=None)
+            if not source:
+                raise SystemExit("本機找不到 Tesseract，請先安裝，或用 --bundle-ocr <tesseract.exe> 指定")
+        folder, langs = bundle_tesseract(
+            source, [os.path.join(ROOT, "tessdata"), os.path.join(os.path.dirname(source), "tessdata")], DIST)
+        print(f"已內建 Tesseract：{folder}，語言：{', '.join(langs)}")
+    exe = self_check(expect_bundled=bool(args.bundle_gs), expect_ocr=bool(args.bundle_ocr))
     print(f"完成：{exe}")
     if args.shortcut:
         create_shortcut(exe)

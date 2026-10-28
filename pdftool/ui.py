@@ -10,7 +10,13 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from ._local.gsver import parse_gs_version
 from .batch import BatchRunner
 from .config import LEVELS, LEVEL_LABELS, default_config_path, load_config
+from .format import format_size
+from .ocr import LANG_LABELS as OCR_LANG_LABELS
+from .pageops import merge_pdfs
 from .paths import expand_pdf_paths
+from .pdfops import PasswordIncorrectError, PdfToolError
+from .ui_organizer import OrganizerTab
+from .ui_pagetools import PageToolsTab
 from .signature import has_digital_signature
 
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -49,15 +55,16 @@ class PdfToolApp:
 
     def _build(self):
         root = self.root
-        root.title("PDF 工具：壓縮與解除複製限制")
-        root.geometry("900x640")
-        root.minsize(740, 540)
+        root.title("PDF 工具")
+        root.geometry("1000x760")
+        root.minsize(820, 600)
 
-        main = ttk.Frame(root, padding=10)
-        main.pack(fill="both", expand=True)
+        notebook = ttk.Notebook(root)
+        notebook.pack(fill="both", expand=True, padx=6, pady=6)
+        main = ttk.Frame(notebook, padding=10)
+        notebook.add(main, text="批次處理")
         main.columnconfigure(0, weight=1)
-        main.rowconfigure(1, weight=2)
-        main.rowconfigure(4, weight=3)
+        main.rowconfigure(0, weight=2)
 
         files_frame = ttk.LabelFrame(main, text="檔案清單", padding=8)
         files_frame.grid(row=0, column=0, sticky="nsew", pady=(0, 8))
@@ -75,8 +82,14 @@ class PdfToolApp:
         ttk.Button(toolbar, text="清空清單", command=self._clear_files).pack(
             side="left", padx=(6, 0)
         )
+        ttk.Button(toolbar, text="▲ 上移", command=lambda: self._move_selected(-1)).pack(
+            side="left", padx=(12, 0)
+        )
+        ttk.Button(toolbar, text="▼ 下移", command=lambda: self._move_selected(1)).pack(
+            side="left", padx=(6, 0)
+        )
         hint = (
-            "（可直接將 PDF 或資料夾拖放到清單，資料夾會連同子資料夾一起加入）"
+            "（可拖放 PDF 或資料夾；合併依清單順序）"
             if DND_AVAILABLE
             else "（此環境不支援拖放，請使用「選擇檔案」或「加入資料夾」）"
         )
@@ -97,7 +110,7 @@ class PdfToolApp:
             self.file_list.drop_target_register(DND_FILES)
             self.file_list.dnd_bind("<<Drop>>", self._on_drop)
 
-        level_frame = ttk.LabelFrame(main, text="壓縮等級與輸出位置", padding=8)
+        level_frame = ttk.LabelFrame(main, text="選項", padding=8)
         level_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
         for index, key in enumerate(("extreme", "recommended", "low")):
             ttk.Radiobutton(
@@ -108,7 +121,7 @@ class PdfToolApp:
             ).grid(row=0, column=index, padx=(0, 18), sticky="w")
         ttk.Label(
             level_frame,
-            text="預設為「建議」；等級越低，壓縮後的畫質越好、檔案越大。",
+            text="等級越低，畫質越好、檔案越大",
             foreground="#666666",
         ).grid(row=0, column=3, sticky="w")
 
@@ -133,6 +146,22 @@ class PdfToolApp:
             row=0, column=4, sticky="w"
         )
 
+        ocr_frame = ttk.Frame(level_frame)
+        ocr_frame.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(8, 0))
+        ttk.Label(ocr_frame, text="OCR 語言：").pack(side="left")
+        self.ocr_lang_vars = {}
+        for lang in ("chi_tra", "chi_sim", "eng"):
+            var = tk.BooleanVar(value=lang in ("chi_tra", "eng"))
+            available = lang in self.config.get("ocr_languages", [])
+            ttk.Checkbutton(ocr_frame, text=OCR_LANG_LABELS[lang], variable=var,
+                            state="normal" if available else "disabled").pack(side="left", padx=(0, 10))
+            if available:
+                self.ocr_lang_vars[lang] = var
+        self.ocr_skip_text = tk.BooleanVar(value=True)
+        ttk.Checkbutton(ocr_frame, text="略過已有文字的頁面", variable=self.ocr_skip_text).pack(
+            side="left", padx=(10, 0)
+        )
+
         action_frame = ttk.Frame(main)
         action_frame.grid(row=2, column=0, sticky="ew", pady=(0, 6))
         self.compress_button = ttk.Button(
@@ -143,11 +172,18 @@ class PdfToolApp:
             action_frame, text="解除複製限制", command=self._start_unlock
         )
         self.unlock_button.pack(side="left", padx=(6, 0))
+        self.repair_button = ttk.Button(action_frame, text="修復 PDF", command=self._start_repair)
+        self.repair_button.pack(side="left", padx=(6, 0))
+        self.ocr_button = ttk.Button(action_frame, text="OCR（加上文字層）", command=self._start_ocr)
+        self.ocr_button.pack(side="left", padx=(6, 0))
+        self.merge_button = ttk.Button(action_frame, text="合併成一個 PDF…", command=self._start_merge)
+        self.merge_button.pack(side="left", padx=(6, 0))
         self.cancel_button = ttk.Button(
             action_frame, text="取消", command=self._cancel_clicked, state="disabled"
         )
-        self.cancel_button.pack(side="left", padx=(6, 0))
-        self._action_buttons = [self.compress_button, self.unlock_button]
+        self.cancel_button.pack(side="left", padx=(12, 0))
+        self._action_buttons = [self.compress_button, self.unlock_button, self.repair_button,
+                                self.ocr_button, self.merge_button]
 
         self.gs_label = ttk.Label(main, text="", wraplength=850)
         self.gs_label.grid(row=3, column=0, sticky="ew", pady=(0, 6))
@@ -159,6 +195,9 @@ class PdfToolApp:
         results_frame.columnconfigure(0, weight=1)
         results_frame.rowconfigure(0, weight=1)
         main.rowconfigure(5, weight=3)
+        dnd = DND_FILES if DND_AVAILABLE else None
+        self.page_tools = PageToolsTab(notebook, dnd)
+        self.organizer = OrganizerTab(notebook, dnd)
         columns = ("file", "action", "before", "after", "change", "duration", "status")
         headings = {
             "file": ("檔案", 210),
@@ -210,22 +249,51 @@ class PdfToolApp:
             found_by = {"bundled": "程式內建", "auto": "自動偵測"}.get(
                 self.config.get("ghostscript_source"), "設定檔"
             )
-            self.gs_label.configure(
-                text=f"{self._gs_version_text()}，{found_by}",
-                foreground="#1b5e20",
-            )
+            gs_text = f"{self._gs_version_text()}，{found_by}"
         else:
-            self.gs_label.configure(
-                text=(
-                    "找不到 Ghostscript，壓縮功能已停用；解除複製限制仍可使用。"
-                    f"請安裝 Ghostscript，或在 {self.config.get('config_path') or 'config.json'} 設定 ghostscript_path。"
-                ),
-                foreground="#b71c1c",
+            gs_text = (
+                "找不到 Ghostscript，壓縮功能已停用（其他功能不受影響）。"
+                f"請安裝 Ghostscript，或在 {self.config.get('config_path') or 'config.json'} 設定 ghostscript_path。"
             )
-            self.compress_button.configure(state="disabled")
+        if self.config.get("ocr_available"):
+            where = "程式內建" if self.config.get("tesseract_bundled") else "自動偵測"
+            order = ["chi_tra", "chi_sim", "eng"]
+            langs = sorted(self.config.get("ocr_languages", []), key=lambda l: order.index(l) if l in order else 9)
+            names = "、".join(OCR_LANG_LABELS.get(l, l) for l in langs)
+            ocr_text = f"OCR：Tesseract（{where}），語言：{names}"
+        else:
+            ocr_text = "OCR：找不到 Tesseract 或語言檔，OCR 功能已停用"
+        ok = self.config.get("ghostscript_available") and self.config.get("ocr_available")
+        self.gs_label.configure(text=f"{gs_text}\n{ocr_text}", foreground="#1b5e20" if ok else "#b71c1c")
+        self._enable_actions()
         warnings = self.config.get("warnings") or []
         if warnings:
             self.status_var.set("；".join(warnings))
+
+    def _enable_actions(self):
+        for button in self._action_buttons:
+            button.configure(state="normal")
+        if not self.config.get("ghostscript_available"):
+            self.compress_button.configure(state="disabled")
+        if not self.config.get("ocr_available"):
+            self.ocr_button.configure(state="disabled")
+
+    def _move_selected(self, step):
+        """上移／下移選取的檔案（合併依清單順序）。"""
+        selected = list(self.file_list.curselection())
+        if not selected:
+            return
+        size = self.file_list.size()
+        if (step < 0 and selected[0] == 0) or (step > 0 and selected[-1] == size - 1):
+            return
+        order = selected if step < 0 else reversed(selected)
+        for index in order:
+            text = self.file_list.get(index)
+            self.file_list.delete(index)
+            self.file_list.insert(index + step, text)
+        self.file_list.selection_clear(0, "end")
+        for index in selected:
+            self.file_list.selection_set(index + step)
 
     def _choose_files(self):
         paths = filedialog.askopenfilenames(
@@ -344,7 +412,68 @@ class PdfToolApp:
             return
         self._start("unlock", files, None)
 
-    def _start(self, action, files, level):
+    def _start_repair(self):
+        files = self._target_files()
+        if not files:
+            messagebox.showinfo("沒有檔案", "請先加入 PDF 檔案。", parent=self.root)
+            return
+        self._start("repair", files, None)
+
+    def _start_ocr(self):
+        files = self._target_files()
+        if not files:
+            messagebox.showinfo("沒有檔案", "請先加入 PDF 檔案。", parent=self.root)
+            return
+        langs = [lang for lang, var in self.ocr_lang_vars.items() if var.get()]
+        if not langs:
+            messagebox.showinfo("OCR 語言", "請至少勾選一種 OCR 語言。", parent=self.root)
+            return
+        if not self._confirm_signature(files):
+            return
+        # 中文放前面：Tesseract 依語言順序優先判讀。
+        langs.sort(key=["chi_tra", "chi_sim", "eng"].index)
+        self._start("ocr", files, None, {"langs": langs, "skip_text": self.ocr_skip_text.get()})
+
+    def _start_merge(self):
+        files = list(self.file_list.get(0, "end"))
+        selected = [self.file_list.get(i) for i in self.file_list.curselection()]
+        if len(selected) >= 2:
+            files = selected
+        if len(files) < 2:
+            messagebox.showinfo("合併", "請在清單加入至少 2 個 PDF；合併順序就是清單順序。", parent=self.root)
+            return
+        output_dir = self._target_output_dir()
+        if output_dir is False:
+            return
+        first = files[0]
+        dst = filedialog.asksaveasfilename(
+            parent=self.root, title="合併後存成", defaultextension=".pdf",
+            initialdir=output_dir or os.path.dirname(first),
+            initialfile=os.path.splitext(os.path.basename(first))[0] + "_合併.pdf",
+            filetypes=[("PDF 檔案", "*.pdf")],
+        )
+        if not dst:
+            return
+        if os.path.normcase(os.path.abspath(dst)) in {os.path.normcase(os.path.abspath(f)) for f in files}:
+            messagebox.showerror("合併", "不能覆蓋要合併的來源檔案，請換一個檔名。", parent=self.root)
+            return
+        self.root.configure(cursor="watch")
+        self.root.update_idletasks()
+        try:
+            merge_pdfs(files, dst, password_provider=lambda path: simpledialog.askstring(
+                "需要開啟密碼", f"{os.path.basename(path)} 設有開啟密碼，請輸入：", show="*", parent=self.root))
+        except (ValueError, OSError, PdfToolError, PasswordIncorrectError) as exc:
+            messagebox.showerror("合併失敗", str(exc), parent=self.root)
+            return
+        finally:
+            self.root.configure(cursor="")
+        size = os.path.getsize(dst)
+        self.tree.insert("", "end", tags=("ok",), values=(
+            os.path.basename(dst), "合併", f"{len(files)} 個檔案", format_size(size), "", "",
+            f"成功｜依清單順序合併 {len(files)} 個檔案"))
+        self.status_var.set(f"已合併 {len(files)} 個檔案：{dst}")
+
+    def _start(self, action, files, level, options=None):
         if self._busy:
             return
         output_dir = self._target_output_dir()
@@ -358,15 +487,15 @@ class PdfToolApp:
         self.progress.configure(maximum=len(files), value=0)
         self.status_var.set(f"處理中（0/{len(files)}）…")
         self._worker = threading.Thread(
-            target=self._run, args=(action, files, level, output_dir), daemon=True
+            target=self._run, args=(action, files, level, output_dir, options), daemon=True
         )
         self._worker.start()
 
-    def _run(self, action, files, level, output_dir=None):
+    def _run(self, action, files, level, output_dir=None, options=None):
         try:
             runner = BatchRunner(self.config, self._cancel, self._queue.put, output_dir)
             summary = runner.run(
-                action, files, level=level, password_provider=self._ask_password
+                action, files, level=level, password_provider=self._ask_password, options=options
             )
         except Exception as exc:
             self._queue.put(("error", f"處理失敗：{exc}"))
@@ -435,16 +564,15 @@ class PdfToolApp:
             if not password:
                 holder["cancelled"] = True
             event.set()
+        elif kind == "status":
+            self.status_var.set(message[1])
         elif kind == "error":
             self.status_var.set(message[1])
         elif kind == "done":
             summary = message[1]
             self._busy = False
             self.cancel_button.configure(state="disabled")
-            self.compress_button.configure(
-                state="normal" if self.config.get("ghostscript_available") else "disabled"
-            )
-            self.unlock_button.configure(state="normal")
+            self._enable_actions()
             self.status_var.set(
                 "完成：成功 {ok}、失敗 {failed}、取消 {cancelled}".format(**summary)
             )

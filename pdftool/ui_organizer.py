@@ -1,0 +1,362 @@
+"""「頁面整理」分頁：以縮圖顯示每一頁，拖曳調整順序、旋轉、刪除、插入其他 PDF，最後另存新檔。"""
+
+import os
+import queue
+import threading
+import tkinter as tk
+from tkinter import filedialog, messagebox, simpledialog, ttk
+
+from .organizer import Organizer
+from .pdfops import PasswordIncorrectError, PdfToolError
+
+THUMB = 150           # 縮圖長邊（像素）
+CELL_W, CELL_H = 176, 206
+PAD = 10
+SELECT_COLOR = "#1e88e5"
+DROP_COLOR = "#e53935"
+
+
+class OrganizerTab:
+    def __init__(self, notebook, dnd_files=None):
+        self.frame = ttk.Frame(notebook, padding=10)
+        notebook.add(self.frame, text="頁面整理")
+        self.org = Organizer()
+        self.selected = set()
+        self.anchor = None
+        self.dirty = False
+        self._images = {}       # (source, index, rotation) → PhotoImage
+        self._pending = set()
+        self._requests = queue.Queue()
+        self._results = queue.Queue()
+        self._drag = None
+        self.status_var = tk.StringVar(value="按「開啟 PDF」或把 PDF 拖進來開始。")
+        self._build(dnd_files)
+        threading.Thread(target=self._render_worker, daemon=True).start()
+        self.frame.after(80, self._collect_thumbnails)
+
+    # ---- 介面 ---------------------------------------------------------------
+    def _build(self, dnd_files):
+        bar = ttk.Frame(self.frame)
+        bar.pack(fill="x")
+        buttons = [
+            ("開啟 PDF…", self._open),
+            ("插入 PDF…", self._insert),
+            None,
+            ("↺ 向左轉", lambda: self._rotate(-90)),
+            ("↻ 向右轉", lambda: self._rotate(90)),
+            ("刪除", self._delete),
+            None,
+            ("復原", self._undo),
+            None,
+            ("另存新檔…", self._save),
+        ]
+        self._buttons = {}
+        for item in buttons:
+            if item is None:
+                ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=6)
+                continue
+            text, command = item
+            button = ttk.Button(bar, text=text, command=command)
+            button.pack(side="left", padx=(0, 4))
+            self._buttons[text] = button
+        ttk.Label(self.frame, text="拖曳縮圖可以調整順序；Ctrl／Shift 可多選；Delete 刪除、Ctrl+Z 復原、Ctrl+A 全選。"
+                                   "「插入」會放在選取的頁面後面。", foreground="#666666").pack(fill="x", pady=(6, 4))
+
+        holder = ttk.Frame(self.frame)
+        holder.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(holder, background="#f2f2f2", highlightthickness=0, takefocus=True)
+        scroll = ttk.Scrollbar(holder, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=scroll.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        ttk.Label(self.frame, textvariable=self.status_var).pack(fill="x", pady=(6, 0))
+
+        c = self.canvas
+        c.bind("<Configure>", lambda e: self._redraw())
+        c.bind("<ButtonPress-1>", self._on_press)
+        c.bind("<B1-Motion>", self._on_motion)
+        c.bind("<ButtonRelease-1>", self._on_release)
+        c.bind("<MouseWheel>", lambda e: c.yview_scroll(int(-e.delta / 120), "units"))
+        for key, handler in (("<Delete>", lambda e: self._delete()), ("<Control-z>", lambda e: self._undo()),
+                             ("<Control-a>", lambda e: self._select_all())):
+            c.bind(key, handler)
+        if dnd_files:
+            c.drop_target_register(dnd_files)
+            c.dnd_bind("<<Drop>>", self._on_drop)
+        self._sync_buttons()
+
+    def _columns(self):
+        return max(1, (self.canvas.winfo_width() - PAD) // CELL_W)
+
+    def _cell_origin(self, position):
+        cols = self._columns()
+        row, col = divmod(position, cols)
+        return PAD + col * CELL_W, PAD + row * CELL_H
+
+    def _redraw(self, drop_at=None):
+        c = self.canvas
+        c.delete("all")
+        sources = {page.source for page in self.org.pages}
+        for pos, page in enumerate(self.org.pages):
+            x, y = self._cell_origin(pos)
+            if pos in self.selected:
+                c.create_rectangle(x - 4, y - 4, x + CELL_W - 12, y + CELL_H - 12, outline=SELECT_COLOR,
+                                   width=3, fill="#dbeafe")
+            key = (page.source, page.index, page.rotation)
+            image = self._images.get(key)
+            cx = x + (CELL_W - 16) // 2
+            if image is not None:
+                c.create_image(cx, y + THUMB // 2 + 4, image=image)
+            else:
+                c.create_rectangle(cx - 50, y + 10, cx + 50, y + THUMB, fill="white", outline="#cccccc")
+                c.create_text(cx, y + THUMB // 2, text="載入中…", fill="#999999")
+                self._request(page)
+            label = str(pos + 1)
+            if len(sources) > 1:
+                label += f"｜{os.path.splitext(os.path.basename(page.source))[0][:10]} p{page.index + 1}"
+            if page.rotation:
+                label += f"｜{page.rotation}°"
+            c.create_text(cx, y + THUMB + 22, text=label, fill="#333333")
+        if drop_at is not None:
+            if drop_at < len(self.org.pages):
+                x, y = self._cell_origin(drop_at)
+            else:
+                x, y = self._cell_origin(len(self.org.pages) - 1)
+                x += CELL_W - 8
+            c.create_line(x - 7, y - 4, x - 7, y + CELL_H - 12, fill=DROP_COLOR, width=4)
+        rows = (len(self.org.pages) + self._columns() - 1) // self._columns()
+        c.configure(scrollregion=(0, 0, c.winfo_width(), PAD * 2 + rows * CELL_H))
+
+    # ---- 縮圖（背景執行緒；pdfium 只在這條執行緒使用） -------------------------
+    def _request(self, page):
+        key = (page.source, page.index, page.rotation)
+        if key not in self._pending:
+            self._pending.add(key)
+            self._requests.put((key, self.org.passwords.get(page.source)))
+
+    def _render_worker(self):
+        from .render import Renderer
+
+        renderer = Renderer()
+        while True:
+            key, password = self._requests.get()
+            try:
+                image = renderer.thumbnail(key[0], key[1], THUMB, password=password, rotation=key[2])
+            except Exception:
+                image = None
+            self._results.put((key, image))
+
+    def _collect_thumbnails(self):
+        from PIL import ImageTk
+
+        changed = False
+        try:
+            while True:
+                key, image = self._results.get_nowait()
+                self._pending.discard(key)
+                if image is not None:
+                    self._images[key] = ImageTk.PhotoImage(image)
+                    changed = True
+        except queue.Empty:
+            pass
+        if changed and self._drag is None:
+            self._redraw()
+        self.frame.after(80, self._collect_thumbnails)
+
+    # ---- 滑鼠：選取與拖曳 ---------------------------------------------------
+    def _position_at(self, event):
+        x, y = self.canvas.canvasx(event.x), self.canvas.canvasy(event.y)
+        col, row = int((x - PAD) // CELL_W), int((y - PAD) // CELL_H)
+        if x < PAD or y < PAD or col >= self._columns():
+            return None
+        pos = row * self._columns() + col
+        return pos if pos < len(self.org.pages) else None
+
+    def _drop_index_at(self, event):
+        x, y = self.canvas.canvasx(event.x), self.canvas.canvasy(event.y)
+        cols = self._columns()
+        row = max(0, int((y - PAD) // CELL_H))
+        col = max(0, min(cols, int((x - PAD + CELL_W / 2) // CELL_W)))
+        return max(0, min(len(self.org.pages), row * cols + col))
+
+    def _on_press(self, event):
+        self.canvas.focus_set()
+        pos = self._position_at(event)
+        ctrl, shift = event.state & 0x4, event.state & 0x1
+        if pos is None:
+            if not ctrl:
+                self.selected.clear()
+        elif shift and self.anchor is not None:
+            low, high = sorted((self.anchor, pos))
+            self.selected = set(range(low, high + 1))
+        elif ctrl:
+            self.selected ^= {pos}
+            self.anchor = pos
+        else:
+            if pos not in self.selected:
+                self.selected = {pos}
+            self.anchor = pos
+        self._drag = {"start": (event.x, event.y), "active": False, "pos": pos}
+        self._redraw()
+        self._sync_buttons()
+
+    def _on_motion(self, event):
+        if not self._drag or self._drag["pos"] is None or not self.selected:
+            return
+        sx, sy = self._drag["start"]
+        if not self._drag["active"] and abs(event.x - sx) + abs(event.y - sy) < 8:
+            return
+        self._drag["active"] = True
+        height = self.canvas.winfo_height()
+        if event.y > height - 20:
+            self.canvas.yview_scroll(1, "units")
+        elif event.y < 20:
+            self.canvas.yview_scroll(-1, "units")
+        self._redraw(drop_at=self._drop_index_at(event))
+
+    def _on_release(self, event):
+        drag, self._drag = self._drag, None
+        if drag and drag["active"]:
+            new_positions = self.org.move(sorted(self.selected), self._drop_index_at(event))
+            if new_positions != sorted(self.selected):
+                self.dirty = True
+            self.selected = set(new_positions)
+            self._changed()
+        else:
+            self._redraw()
+
+    def _select_all(self):
+        self.selected = set(range(len(self.org.pages)))
+        self._redraw()
+        self._sync_buttons()
+        return "break"
+
+    # ---- 指令 ---------------------------------------------------------------
+    def _ask_password(self, path):
+        return simpledialog.askstring("需要開啟密碼", f"{os.path.basename(path)} 設有開啟密碼，請輸入：",
+                                      show="*", parent=self.frame)
+
+    def _confirm_discard(self):
+        return not self.dirty or messagebox.askyesno("尚未儲存", "目前的整理結果還沒有儲存，確定要放棄嗎？",
+                                                      parent=self.frame)
+
+    def _open(self):
+        path = filedialog.askopenfilename(parent=self.frame, title="開啟 PDF",
+                                          filetypes=[("PDF 檔案", "*.pdf"), ("所有檔案", "*.*")])
+        if path and self._confirm_discard():
+            self.open_path(path)
+
+    def open_path(self, path):
+        try:
+            self.org.open_file(path, self._ask_password)
+        except (PasswordIncorrectError, PdfToolError, OSError) as exc:
+            messagebox.showerror("無法開啟", str(exc), parent=self.frame)
+            return
+        self.selected.clear()
+        self.anchor = None
+        self.dirty = False
+        self.canvas.yview_moveto(0)
+        self._changed()
+
+    def _insert(self, paths=None):
+        if not self.org.pages:
+            return self._open()
+        paths = paths or filedialog.askopenfilenames(parent=self.frame, title="插入 PDF",
+                                                     filetypes=[("PDF 檔案", "*.pdf"), ("所有檔案", "*.*")])
+        at = max(self.selected) + 1 if self.selected else len(self.org.pages)
+        inserted = 0
+        for path in paths:
+            try:
+                count = self.org.insert_file(path, at=at, password_provider=self._ask_password)
+            except (PasswordIncorrectError, PdfToolError, OSError) as exc:
+                messagebox.showerror("無法插入", str(exc), parent=self.frame)
+                continue
+            at += count
+            inserted += count
+        if inserted:
+            self.selected = set(range(at - inserted, at))
+            self.dirty = True
+            self._changed()
+
+    def _on_drop(self, event):
+        paths = [p for p in self.canvas.tk.splitlist(event.data) if p.lower().endswith(".pdf") and os.path.isfile(p)]
+        if not paths:
+            return
+        if not self.org.pages:
+            self.open_path(paths[0])
+            paths = paths[1:]
+        if paths:
+            self._insert(paths)
+
+    def _rotate(self, degrees):
+        if self.selected:
+            self.org.rotate(self.selected, degrees)
+            self.dirty = True
+            self._changed()
+
+    def _delete(self):
+        if not self.selected:
+            return
+        try:
+            self.org.delete(self.selected)
+        except ValueError as exc:
+            messagebox.showwarning("無法刪除", str(exc), parent=self.frame)
+            return
+        self.selected.clear()
+        self.dirty = True
+        self._changed()
+
+    def _undo(self):
+        if self.org.undo():
+            self.selected.clear()
+            self.dirty = True
+            self._changed()
+        return "break"
+
+    def _save(self):
+        if not self.org.pages:
+            return
+        first = self.org.pages[0].source
+        dst = filedialog.asksaveasfilename(
+            parent=self.frame, title="另存新檔", defaultextension=".pdf",
+            initialdir=os.path.dirname(first),
+            initialfile=os.path.splitext(os.path.basename(first))[0] + "_整理.pdf",
+            filetypes=[("PDF 檔案", "*.pdf")],
+        )
+        if not dst:
+            return
+        if os.path.normcase(os.path.abspath(dst)) in {os.path.normcase(p.source) for p in self.org.pages}:
+            messagebox.showerror("無法儲存", "不能覆蓋正在使用的來源檔案，請換一個檔名。", parent=self.frame)
+            return
+        try:
+            self.org.save(dst)
+        except (ValueError, OSError, PdfToolError) as exc:
+            messagebox.showerror("無法儲存", str(exc), parent=self.frame)
+            return
+        self.dirty = False
+        self.status_var.set(f"已儲存：{dst}（{len(self.org.pages)} 頁）")
+        self._sync_buttons()
+
+    def _changed(self):
+        self._redraw()
+        self._sync_buttons()
+
+    def _sync_buttons(self):
+        has_pages = bool(self.org.pages)
+        has_sel = bool(self.selected)
+        states = {
+            "插入 PDF…": has_pages, "↺ 向左轉": has_sel, "↻ 向右轉": has_sel, "刪除": has_sel,
+            "復原": self.org.can_undo, "另存新檔…": has_pages,
+        }
+        for text, enabled in states.items():
+            self._buttons[text].configure(state="normal" if enabled else "disabled")
+        if has_pages and not self.status_var.get().startswith("已儲存"):
+            sources = len({p.source for p in self.org.pages})
+            text = f"共 {len(self.org.pages)} 頁，選取 {len(self.selected)} 頁"
+            if sources > 1:
+                text += f"，來自 {sources} 個檔案"
+            if self.dirty:
+                text += "（尚未儲存）"
+            self.status_var.set(text)
+        elif has_pages and self.dirty:
+            self.status_var.set(f"共 {len(self.org.pages)} 頁，選取 {len(self.selected)} 頁（尚未儲存）")

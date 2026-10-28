@@ -37,6 +37,7 @@ def _self_check(config):
             result = compress_pdf(src, os.path.join(tmp, "out.pdf"), "recommended",
                                   config["ghostscript_path"], timeout=60)
             gs_ran = bool(result["ok"] or result["bigger"])
+    render_ok, ocr_ran = _check_render_and_ocr(config)
     return {
         "ok": True,
         "frozen": bool(getattr(sys, "frozen", False)),
@@ -49,7 +50,46 @@ def _self_check(config):
         "pikepdf_roundtrip_bytes": len(buffer.getvalue()),
         "encryption_roundtrip": unlock_ok,
         "ghostscript_ran": gs_ran,
+        "render_ok": render_ok,
+        "ocr_available": config["ocr_available"],
+        "ocr_languages": config["ocr_languages"],
+        "tesseract_path": config["tesseract_path"],
+        "tesseract_bundled": config["tesseract_bundled"],
+        "ocr_ran": ocr_ran,
     }
+
+
+def _check_render_and_ocr(config):
+    """縮圖靠 pdfium；有 OCR 時把一張寫著 OCR 2026 的影像做成 PDF，確認辨識得出文字。"""
+    import tempfile
+
+    import pypdfium2 as pdfium
+    from PIL import Image, ImageDraw, ImageFont
+
+    from .ocr import ocr_pdf
+
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, "ocr_check.pdf")
+        image = Image.new("L", (1200, 400), 255)
+        ImageDraw.Draw(image).text((60, 120), "OCR 2026", font=ImageFont.load_default(size=120), fill=0)
+        image.save(src, resolution=300)
+        doc = pdfium.PdfDocument(src)
+        try:
+            render_ok = doc[0].render(scale=0.5).to_pil().size[0] > 0
+        finally:
+            doc.close()
+        if not config["ocr_available"] or "eng" not in config["ocr_languages"]:
+            return render_ok, None
+        dst = os.path.join(tmp, "ocr_out.pdf")
+        ocr_pdf(src, dst, config["tesseract_path"], config["tessdata_dir"], langs=("eng",))
+        doc = pdfium.PdfDocument(dst)
+        try:
+            textpage = doc[0].get_textpage()
+            text = textpage.get_text_range()
+            textpage.close()
+        finally:
+            doc.close()
+        return render_ok, "2026" in text
 
 
 def main(argv=None):

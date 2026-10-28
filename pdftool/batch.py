@@ -6,8 +6,10 @@ import time
 from ._local.duration import format_duration
 from .compress import compress_pdf
 from .format import format_change_ratio, format_size
+from .ocr import OcrCancelled, ocr_pdf
 from .paths import build_output_path
 from .pdfops import PasswordIncorrectError, PdfToolError, inspect_pdf, unlock_pdf
+from .repair import repair_pdf
 
 
 class BatchRunner:
@@ -18,7 +20,8 @@ class BatchRunner:
         # None：輸出檔放在原檔旁邊；否則全部輸出到這個資料夾。
         self.output_dir = output_dir
 
-    def run(self, action, files, level=None, password_provider=None):
+    def run(self, action, files, level=None, password_provider=None, options=None):
+        """action：compress、unlock、repair、ocr。options 目前只有 OCR 用：langs、skip_text。"""
         total = len(files)
         summary = {"total": total, "ok": 0, "failed": 0, "cancelled": 0}
         done = 0
@@ -28,6 +31,10 @@ class BatchRunner:
                 break
             if action == "compress":
                 row = self._compress_one(path, level)
+            elif action == "repair":
+                row = self._repair_one(path, password_provider)
+            elif action == "ocr":
+                row = self._ocr_one(path, password_provider, options or {}, done, total)
             else:
                 row = self._unlock_one(path, password_provider)
             done += 1
@@ -156,4 +163,78 @@ class BatchRunner:
             output=dst,
             message="已另存為未加密檔案",
             duration=format_duration(time.monotonic() - started),
+        )
+
+    def _with_password(self, path, action, work, password_provider):
+        """執行 work(password)；遇到開啟密碼就詢問一次。回傳 (結果, 失敗時的 row)。"""
+        try:
+            return work(None), None
+        except PasswordIncorrectError:
+            password = password_provider(path) if password_provider else None
+            if not password:
+                return None, self._row(path, action, cancelled=True, status="已取消", message="未提供開啟密碼")
+            try:
+                return work(password), None
+            except PasswordIncorrectError:
+                return None, self._row(path, action, status="失敗", message="開啟密碼錯誤，未產生輸出檔")
+
+    def _repair_one(self, path, password_provider):
+        started = time.monotonic()
+        try:
+            before = os.path.getsize(path)
+            dst = build_output_path(path, "repaired", self.output_dir)
+            result, failed = self._with_password(
+                path, "修復",
+                lambda pw: repair_pdf(path, dst, gs_exe=self.config.get("ghostscript_path"), password=pw,
+                                      timeout=self.config.get("timeout_seconds", 300)),
+                password_provider,
+            )
+        except (OSError, PdfToolError, ValueError) as exc:
+            return self._row(path, "修復", status="失敗", message=str(exc))
+        if failed:
+            return failed
+        method = "Ghostscript 重建" if result["method"] == "ghostscript" else "重建交叉參照表"
+        if result["warnings"]:
+            status = f"已修復（{method}）"
+            message = f"發現 {len(result['warnings'])} 個問題，共 {result['pages']} 頁"
+        else:
+            status = "檔案正常，已重新存檔"
+            message = f"共 {result['pages']} 頁"
+        return self._row(
+            path, "修復", before=format_size(before), after=format_size(os.path.getsize(dst)),
+            status=status, ok=True, output=dst, message=message,
+            duration=format_duration(time.monotonic() - started),
+        )
+
+    def _ocr_one(self, path, password_provider, options, done, total):
+        started = time.monotonic()
+
+        def progress(page, pages):
+            self.emit(("status", f"OCR 第 {done + 1}/{total} 個檔案：第 {page}/{pages} 頁…"))
+
+        try:
+            before = os.path.getsize(path)
+            dst = build_output_path(path, "ocr", self.output_dir)
+            result, failed = self._with_password(
+                path, "OCR",
+                lambda pw: ocr_pdf(path, dst, self.config.get("tesseract_path"), self.config.get("tessdata_dir"),
+                                   langs=tuple(options.get("langs") or ()), skip_text=options.get("skip_text", True),
+                                   password=pw, cancel_event=self.cancel, progress=progress),
+                password_provider,
+            )
+        except OcrCancelled:
+            return self._row(path, "OCR", cancelled=True, status="已取消", message="未產生輸出檔")
+        except (OSError, PdfToolError, ValueError) as exc:
+            return self._row(path, "OCR", status="失敗", message=str(exc))
+        if failed:
+            return failed
+        if result["ocr_pages"]:
+            status = f"已加上文字層（{result['ocr_pages']} 頁）"
+        else:
+            status = "每一頁都已有文字，未做 OCR"
+        message = f"略過 {result['skipped_pages']} 頁已有文字" if result["skipped_pages"] else ""
+        return self._row(
+            path, "OCR", before=format_size(before), after=format_size(os.path.getsize(dst)),
+            change=format_change_ratio(before, os.path.getsize(dst)), status=status, ok=True,
+            output=dst, message=message, duration=format_duration(time.monotonic() - started),
         )

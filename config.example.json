@@ -1,6 +1,7 @@
 {
-  "_說明": "複製成 config.json 才會生效。ghostscript_path 留空就會自動尋找 Ghostscript。",
+  "_說明": "複製成 config.json 才會生效。ghostscript_path、tesseract_path 留空就會自動尋找。",
   "ghostscript_path": "",
+  "tesseract_path": "",
   "default_level": "recommended",
   "timeout_seconds": 300
 }

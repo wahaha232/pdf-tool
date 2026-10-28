@@ -11,7 +11,7 @@ from pdftool.config import load_config as _load_config, normalize_level
 
 def load_config(path, found=None):
     """Never search the real machine: Ghostscript is "found" only when a test says so."""
-    return _load_config(path, finder=lambda: found)
+    return _load_config(path, finder=lambda: found, ocr_finder=None)
 
 
 class LoadConfigTests(unittest.TestCase):
@@ -51,7 +51,7 @@ class LoadConfigTests(unittest.TestCase):
 
     def test_valid_configured_path_skips_detection(self):
         path = self._write(json.dumps({"ghostscript_path": sys.executable}))
-        config = _load_config(path, finder=lambda: self.fail("finder should not run"))
+        config = _load_config(path, finder=lambda: self.fail("finder should not run"), ocr_finder=None)
         self.assertEqual(config["ghostscript_source"], "config")
 
     def test_non_string_path_warns_and_detects(self):

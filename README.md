@@ -1,35 +1,75 @@
-# PDF 工具：壓縮與解除複製限制
+# PDF 工具
 
-Windows 桌面小工具，使用 Python 3.10 與 tkinter 開發。
+Windows 桌面小工具，使用 Python 3.10 以上與 tkinter 開發。輸出一律另存新檔，不覆寫原檔。
 
 ## 功能
 
-- **PDF 壓縮**：呼叫 Ghostscript（`gswin64c.exe`），提供三種等級：
-  - 極限（`/screen`）：檔案最小、畫質最低
-  - 建議（`/ebook`，預設）
-  - 低（`/printer`）：畫質較好、檔案較大
-- **解除禁止複製**：使用 pikepdf 移除擁有者密碼（owner password）的權限限制，另存為未加密檔案。若檔案設有開啟密碼（user password），程式會要求輸入，不進行任何破解。
-- 支援多檔批次、拖放（`tkinterdnd2`）、背景執行、進度顯示與取消。
-- 顯示每個檔案處理前後的大小與百分比；壓縮後若未變小，保留原檔。
-- 含 `/ByteRange` 的檔案會先提醒：處理後數位簽章將失效。
-- 輸出檔一律另存，不覆寫原檔：
-  - `原檔名_compressed.pdf`
-  - `原檔名_unlocked.pdf`
-  - 同名檔存在時依序加上 `(1)`、`(2)`。
+視窗分成三個分頁：
 
-## Ghostscript
+### 批次處理（可一次處理多個檔案）
 
-壓縮功能需要 Ghostscript，請自行安裝，本程式不會自動下載或安裝。官方網站：https://ghostscript.com/releases/gsdnld.html
+- **壓縮**：呼叫 Ghostscript，提供三種等級：極限（`/screen`，最小）、建議（`/ebook`，預設）、低（`/printer`，畫質最好）。壓縮後沒有變小就保留原檔。
+- **解除複製限制**：用 pikepdf 移除權限密碼（owner password）的限制。設有開啟密碼的檔案會要求輸入密碼，不做任何破解。
+- **修復 PDF**：先用 qpdf 重建損壞的交叉參照表；qpdf 也打不開時，改用 Ghostscript 把讀得到的內容重新輸出。
+- **OCR（加上文字層）**：用 Tesseract 辨識掃描檔，把看不見的文字層疊回原頁面，外觀不變，之後就能搜尋、選取和複製文字。可選繁體中文、簡體中文、英文；預設會略過已有文字的頁面。
+- **合併**：依清單順序把多個 PDF 合併成一份，可用「▲ 上移」「▼ 下移」調整順序。有選取 2 個以上檔案時只合併選取的檔案。
+- 共同功能：
+  - **加入檔案**：可拖放 PDF 或資料夾；資料夾會連同子資料夾一起搜尋，並略過本程式產生的輸出檔。
+  - **輸出位置**：可選「原檔旁邊」或「指定資料夾」。
+  - **處理過程**：在背景執行，有進度顯示，可以取消。
+  - **數位簽章提醒**：檔案含 `/ByteRange` 時會先提醒，處理後數位簽章會失效。
 
-程式啟動時會**自動尋找** Ghostscript，依序檢查以下位置，找到就停：
+輸出檔名：`原檔名_compressed.pdf`、`_unlocked`、`_repaired`、`_ocr`。同名檔已存在時，會依序加上 `(1)`、`(2)`。
 
-1. 程式內建：程式資料夾底下的 `ghostscript\bin`（打包時加上 `--bundle-gs` 才會有）。
-2. PATH 環境變數裡的 `gswin64c.exe` 或 `gswin32c.exe`。
-3. Windows 登錄檔中的 Ghostscript 安裝紀錄（`GPL Ghostscript`），有多個版本時用最新版。
-4. `C:\Program Files\gs\gs<版本>\bin`，有多個版本時用最新版。
+### 頁面工具（單一檔案，依頁碼操作）
+
+頁碼的寫法：`1-3, 5, 8-`，其中 `8-` 表示第 8 頁到最後一頁。
+
+- **拆分 PDF**：每 N 頁存成一個檔案，或依頁碼範圍，每一段存成一個檔案（例如 `原檔名_p1-3.pdf`）。
+- **移除頁面**：刪掉指定的頁面，其餘頁面另存（`_removed`）。
+- **提取頁面**：只保留指定的頁面，並依輸入順序另存成一個檔案（`_extracted`）。
+
+### 頁面整理（以縮圖編輯頁面）
+
+- **縮圖與拖曳**：以縮圖顯示每一頁，拖曳縮圖就能調整順序。
+- **選取**：Ctrl 或 Shift 可以多選，Ctrl+A 全選。
+- **編輯**：向左轉、向右轉，或刪除頁面（Delete 鍵）。
+- **插入其他 PDF**：會插在選取的頁面後面，也可以直接把 PDF 拖進縮圖區。
+- **復原**：Ctrl+Z。
+- **另存新檔**：整理完按「另存新檔」，才會產生新的 PDF。
+
+## 外部程式：Ghostscript 與 Tesseract
+
+壓縮與「修復時的進階重建」需要 Ghostscript；OCR 需要 Tesseract 和語言檔。程式啟動時會自動尋找這些程式，找不到時只會停用對應的功能，其他功能照常使用。
+
+**Ghostscript** 依序檢查下列位置：
+
+1. 程式內建的 `ghostscript\bin`。
+2. PATH 環境變數。
+3. Windows 登錄檔，有多個版本時用最新版。
+4. `C:\Program Files\gs\gs<版本>\bin`。
 5. `D:\Ghostscript\bin`、`C:\Ghostscript\bin`。
 
-找不到時，程式仍可啟動，但壓縮功能會停用並顯示提示；解除限制功能不受影響。
+**Tesseract** 依序檢查下列位置：
+
+1. 程式內建的 `tesseract\`。
+2. PATH 環境變數。
+3. Windows 登錄檔。
+4. `C:\Program Files\Tesseract-OCR`。
+
+**語言檔**依序檢查下列位置：
+
+1. 程式內建的 `tesseract\tessdata`。
+2. 專案的 `tessdata\`（開發用，不納入版控）。
+3. Tesseract 安裝目錄的 `tessdata`。
+
+需要的語言檔：
+
+| 檔案 | 來源 | 說明 |
+|---|---|---|
+| `chi_tra.traineddata`、`chi_sim.traineddata`、`eng.traineddata` | [tessdata_best](https://github.com/tesseract-ocr/tessdata_best) | 繁中、簡中、英文 |
+| `chi_tra_vert.traineddata`、`chi_sim_vert.traineddata` | [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) | 中文直書模型，中文語言檔會自動載入，缺少就不能用 |
+| `pdf.ttf` | Tesseract 安裝目錄的 `tessdata` | 產生文字層時需要 |
 
 ## 設定檔（選用）
 
@@ -38,14 +78,15 @@ Windows 桌面小工具，使用 Python 3.10 與 tkinter 開發。
 ```json
 {
   "ghostscript_path": "",
+  "tesseract_path": "",
   "default_level": "recommended",
   "timeout_seconds": 300
 }
 ```
 
-- `ghostscript_path`：留空就自動尋找。填了但路徑不存在時，會改用自動尋找的結果，並在狀態列提示。
-- `default_level`：預設壓縮等級，可以填 `extreme`、`recommended`、`low`，也接受 `screen`、`ebook`、`printer`。
-- `timeout_seconds`：單一檔案的壓縮逾時秒數。
+- `ghostscript_path`、`tesseract_path`：留空就自動尋找。
+- `default_level`：預設壓縮等級，可以填 `extreme`、`recommended`、`low`。
+- `timeout_seconds`：單一檔案的壓縮或修復逾時秒數。
 
 `config.json` 不納入版控，每台電腦可以各自設定。
 
@@ -63,44 +104,40 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pdftool
 ```
 
-### 操作
-
-- 加入檔案：按「選擇檔案」或「加入資料夾」，也可以把 PDF 或資料夾直接拖放到清單。資料夾會連同子資料夾一起搜尋，並略過本程式產生的 `_compressed`、`_unlocked` 檔。
-- 輸出位置：預設放在原檔旁邊；選「指定資料夾」後，所有輸出檔都放到同一個資料夾，同名檔會自動加上 `(1)`、`(2)`。
-
-- 以「選擇檔案」加入 PDF，或直接將檔案拖放到清單。
-- 選擇壓縮等級後按「壓縮所選檔案」；或按「解除複製限制」。
-- 未選取任何項目時，會處理清單中的全部檔案。
-- 處理中可按「取消」，已完成的檔案會保留結果。
-
 ## 測試
 
 ```powershell
+.\.venv\Scripts\python.exe testdata\make_testdata.py
 .\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
-測試資料由 `testdata\make_testdata.py` 產生，不含任何真實文件：
-
-```powershell
-.\.venv\Scripts\python.exe testdata\make_testdata.py
-```
+測試資料都是程式產生的，不含任何真實文件。OCR 的實測需要 Tesseract、語言檔，以及 Windows 內建的微軟正黑體；缺少時會自動略過。
 
 ## 打包成 exe
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install pyinstaller
-.\.venv\Scripts\python.exe scripts\build_exe.py
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe scripts\build_exe.py                            # 不含外部程式，約 70 MB
+.\.venv\Scripts\python.exe scripts\build_exe.py --bundle-gs --bundle-ocr   # 含 Ghostscript 與 OCR，約 260 MB
 ```
 
-- **輸出位置**：`dist\PDFTool\`，資料夾約 60 MB。
-- **自動驗證**：打包完會用 `--self-check` 檢查 exe 能不能啟動，以及 pikepdf、加密支援、拖放功能是否都有包進去，任一項失敗就會報錯。
-- **桌面捷徑**：加上 `--shortcut` 會在桌面建立捷徑；加上 `--skip-build` 則只做驗證、不重新打包。
-- **預設不包含 Ghostscript**：程式會在執行時自動尋找本機安裝的 Ghostscript。
-- **內建 Ghostscript**：加上 `--bundle-gs`，會把本機安裝的 `gswin64c.exe` 和 `gsdll64.dll` 複製到 `dist\PDFTool\ghostscript\bin`，並附上授權說明，資料夾大約增加 40～60 MB。複製到沒有安裝 Ghostscript 的電腦也能壓縮。也可以用 `--bundle-gs <gswin64c.exe 或其資料夾>` 指定來源。
-  - Ghostscript 採用 AGPL 授權。自己使用沒有問題；把含 Ghostscript 的版本提供給他人時，須遵守 AGPL，例如提供原始碼的取得方式。
+- **輸出位置**：`dist\PDFTool\`。
+- **自動驗證**：打包完會用 `--self-check` 檢查以下項目，任一項失敗就會報錯：
+  - exe 能不能啟動
+  - pikepdf 與加密支援、pdfium 縮圖、拖放功能是否都有包進去
+  - 有內建 Ghostscript 或 OCR 時，exe 是否使用內建的那一份，並實際壓縮一次、辨識一次
+- **`--bundle-gs`**：複製本機的 `gswin64c.exe`、`gsdll64.dll` 與授權說明，約 25 MB。
+- **`--bundle-ocr`**：複製本機的 `tesseract.exe`，以及它實際需要的 DLL（用 pefile 分析），再加上語言檔與授權說明，約 160 MB。其中 `libtesseract-5.dll` 本身就佔 97 MB。
+- **`--shortcut`**：在桌面建立捷徑。
+- **`--skip-build`**：只做驗證，不重新打包。
 
 ## 授權說明
 
-- **Ghostscript** 採用 AGPL 授權。本程式僅以外部執行檔方式呼叫，不隨程式散布；若自行散布 Ghostscript，須遵守其 AGPL 條款。
-- **pikepdf** 採用 MPL-2.0 授權。
-- **tkinterdnd2** 採用 MIT 授權；**ReportLab**（僅測試資料產生使用）採用 BSD 授權。
+以下說明不構成法律建議，對外散布前請自行確認。
+
+- **Ghostscript**：AGPL 授權。本程式以獨立程式的方式呼叫它。自己使用沒有問題；把內建 Ghostscript 的版本提供給他人時，須遵守 AGPL，例如提供原始碼的取得方式。
+- **Tesseract** 與語言檔：Apache License 2.0。它的相依函式庫（Leptonica、libpng、libjpeg、libtiff 等）各有其開放原始碼授權。
+- **pikepdf**：MPL-2.0。
+- **pypdfium2**：Apache-2.0／BSD-3-Clause（內含 PDFium）。
+- **tkinterdnd2**：MIT。
+- **ReportLab**：BSD，只有產生測試資料時使用。
