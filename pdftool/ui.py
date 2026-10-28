@@ -2,13 +2,17 @@
 
 import os
 import queue
+import subprocess
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
+from ._local.gsver import parse_gs_version
 from .batch import BatchRunner
 from .config import LEVELS, LEVEL_LABELS, load_config
 from .signature import has_digital_signature
+
+_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 try:
     from tkinterdnd2 import DND_FILES, TkinterDnD
@@ -130,14 +134,15 @@ class PdfToolApp:
         results_frame.columnconfigure(0, weight=1)
         results_frame.rowconfigure(0, weight=1)
         main.rowconfigure(5, weight=3)
-        columns = ("file", "action", "before", "after", "change", "status")
+        columns = ("file", "action", "before", "after", "change", "duration", "status")
         headings = {
             "file": ("檔案", 210),
             "action": ("動作", 80),
             "before": ("處理前", 90),
             "after": ("處理後", 90),
             "change": ("變化", 70),
-            "status": ("結果", 230),
+            "duration": ("耗時", 90),
+            "status": ("結果", 210),
         }
         self.tree = ttk.Treeview(results_frame, columns=columns, show="headings", height=8)
         for column in columns:
@@ -158,10 +163,27 @@ class PdfToolApp:
             row=6, column=0, sticky="ew", pady=(6, 0)
         )
 
+    # >>> [雲端] L3 狀態列顯示 Ghostscript 版本
+    def _gs_version_text(self):
+        exe = self.config.get("ghostscript_path") or ""
+        try:
+            proc = subprocess.run(
+                [exe, "-version"],
+                capture_output=True,
+                timeout=10,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            text = (proc.stdout or b"").decode("utf-8", errors="replace")
+            major, minor, patch = parse_gs_version(text)
+            return f"Ghostscript {major}.{minor:02d}.{patch}（{exe}）"
+        except Exception:
+            return f"Ghostscript（{exe}）"
+    # <<< [雲端]
+
     def _refresh_gs_state(self):
         if self.config.get("ghostscript_available"):
             self.gs_label.configure(
-                text=f"Ghostscript：{self.config['ghostscript_path']}",
+                text=self._gs_version_text(),
                 foreground="#1b5e20",
             )
         else:
@@ -328,6 +350,7 @@ class PdfToolApp:
                     row["before"],
                     row["after"],
                     row["change"],
+                    row.get("duration", ""),
                     row["status"] if not row["message"] else f"{row['status']}｜{row['message']}",
                 ),
                 tags=(tag,),

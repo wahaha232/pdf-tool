@@ -1,0 +1,404 @@
+{
+  "total": {
+    "local": 25,
+    "cloud_edit": 0,
+    "unverified": 0,
+    "cloud": 396,
+    "unmarked": 1393,
+    "total": 1814,
+    "local_share": 0.0138
+  },
+  "tasks": {
+    "L1": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 15,
+      "unmarked": 0,
+      "total": 15,
+      "local_share": 0.0
+    },
+    "L1 測試": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 24,
+      "unmarked": 0,
+      "total": 24,
+      "local_share": 0.0
+    },
+    "L2": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 20,
+      "unmarked": 0,
+      "total": 20,
+      "local_share": 0.0
+    },
+    "L2 測試": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 40,
+      "unmarked": 0,
+      "total": 40,
+      "local_share": 0.0
+    },
+    "L3": {
+      "local": 13,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 0,
+      "total": 13,
+      "local_share": 1.0
+    },
+    "L3 測試": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 21,
+      "unmarked": 0,
+      "total": 21,
+      "local_share": 0.0
+    },
+    "L3 狀態列顯示 Ghostscript 版本": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 14,
+      "unmarked": 0,
+      "total": 14,
+      "local_share": 0.0
+    },
+    "L4": {
+      "local": 12,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 0,
+      "total": 12,
+      "local_share": 1.0
+    },
+    "L4 以地端函式清理輸出檔名": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 1,
+      "unmarked": 0,
+      "total": 1,
+      "local_share": 0.0
+    },
+    "L4 測試": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 17,
+      "unmarked": 0,
+      "total": 17,
+      "local_share": 0.0
+    },
+    "L5": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 14,
+      "unmarked": 0,
+      "total": 14,
+      "local_share": 0.0
+    },
+    "L5 測試": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 33,
+      "unmarked": 0,
+      "total": 33,
+      "local_share": 0.0
+    },
+    "第三輪量測腳本（使用 L1／L2／L5）": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 197,
+      "unmarked": 0,
+      "total": 197,
+      "local_share": 0.0
+    }
+  },
+  "files": {
+    "pdftool/__init__.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 24,
+      "total": 24,
+      "local_share": 0.0
+    },
+    "pdftool/__main__.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 29,
+      "total": 29,
+      "local_share": 0.0
+    },
+    "pdftool/_local/__init__.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 1,
+      "total": 1,
+      "local_share": 0.0
+    },
+    "pdftool/_local/dpi.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 15,
+      "unmarked": 3,
+      "total": 18,
+      "local_share": 0.0
+    },
+    "pdftool/_local/duration.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 14,
+      "unmarked": 3,
+      "total": 17,
+      "local_share": 0.0
+    },
+    "pdftool/_local/fname.py": {
+      "local": 12,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 0,
+      "total": 12,
+      "local_share": 1.0
+    },
+    "pdftool/_local/gsver.py": {
+      "local": 13,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 0,
+      "total": 13,
+      "local_share": 1.0
+    },
+    "pdftool/_local/rank.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 20,
+      "unmarked": 4,
+      "total": 24,
+      "local_share": 0.0
+    },
+    "pdftool/batch.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 148,
+      "total": 148,
+      "local_share": 0.0
+    },
+    "pdftool/compress.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 108,
+      "total": 108,
+      "local_share": 0.0
+    },
+    "pdftool/config.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 83,
+      "total": 83,
+      "local_share": 0.0
+    },
+    "pdftool/format.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 30,
+      "total": 30,
+      "local_share": 0.0
+    },
+    "pdftool/paths.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 1,
+      "unmarked": 15,
+      "total": 16,
+      "local_share": 0.0
+    },
+    "pdftool/pdfops.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 54,
+      "total": 54,
+      "local_share": 0.0
+    },
+    "pdftool/signature.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 17,
+      "total": 17,
+      "local_share": 0.0
+    },
+    "pdftool/ui.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 14,
+      "unmarked": 339,
+      "total": 353,
+      "local_share": 0.0
+    },
+    "scripts/round3_measure.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 197,
+      "unmarked": 4,
+      "total": 201,
+      "local_share": 0.0
+    },
+    "tests/support.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 24,
+      "total": 24,
+      "local_share": 0.0
+    },
+    "tests/test_compress_errors.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 93,
+      "total": 93,
+      "local_share": 0.0
+    },
+    "tests/test_config.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 87,
+      "total": 87,
+      "local_share": 0.0
+    },
+    "tests/test_format.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 39,
+      "total": 39,
+      "local_share": 0.0
+    },
+    "tests/test_gs_args.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 46,
+      "total": 46,
+      "local_share": 0.0
+    },
+    "tests/test_integration.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 162,
+      "total": 162,
+      "local_share": 0.0
+    },
+    "tests/test_local_dpi.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 24,
+      "unmarked": 1,
+      "total": 25,
+      "local_share": 0.0
+    },
+    "tests/test_local_duration.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 33,
+      "unmarked": 1,
+      "total": 34,
+      "local_share": 0.0
+    },
+    "tests/test_local_fname.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 17,
+      "unmarked": 1,
+      "total": 18,
+      "local_share": 0.0
+    },
+    "tests/test_local_gsver.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 21,
+      "unmarked": 1,
+      "total": 22,
+      "local_share": 0.0
+    },
+    "tests/test_local_rank.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 40,
+      "unmarked": 1,
+      "total": 41,
+      "local_share": 0.0
+    },
+    "tests/test_paths.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 45,
+      "total": 45,
+      "local_share": 0.0
+    },
+    "tests/test_signature.py": {
+      "local": 0,
+      "cloud_edit": 0,
+      "unverified": 0,
+      "cloud": 0,
+      "unmarked": 30,
+      "total": 30,
+      "local_share": 0.0
+    }
+  },
+  "errors": [],
+  "warnings": []
+}

@@ -1,7 +1,9 @@
 """批次處理流程（不依賴圖形介面）。"""
 
 import os
+import time
 
+from ._local.duration import format_duration
 from .compress import compress_pdf
 from .format import format_change_ratio, format_size
 from .paths import build_output_path
@@ -51,11 +53,13 @@ class BatchRunner:
             "cancelled": False,
             "output": None,
             "message": "",
+            "duration": "",
         }
         row.update(kw)
         return row
 
     def _compress_one(self, path, level):
+        started = time.monotonic()
         try:
             before = os.path.getsize(path)
             dst = build_output_path(path, "compressed")
@@ -77,6 +81,7 @@ class BatchRunner:
             after=format_size(result["after"]) if result["after"] is not None else "",
             output=result["output"],
             message=result["message"],
+            duration=format_duration(time.monotonic() - started),
         )
         if result["ok"]:
             row["ok"] = True
@@ -124,6 +129,7 @@ class BatchRunner:
                     message="未提供開啟密碼",
                 )
         dst = build_output_path(path, "unlocked")
+        started = time.monotonic()
         try:
             unlock_pdf(path, dst, password)
         except PasswordIncorrectError:
@@ -147,4 +153,5 @@ class BatchRunner:
             ok=True,
             output=dst,
             message="已另存為未加密檔案",
+            duration=format_duration(time.monotonic() - started),
         )
