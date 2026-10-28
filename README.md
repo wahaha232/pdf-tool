@@ -117,17 +117,20 @@ python -m venv .venv
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe scripts\build_exe.py                            # 不含外部程式，約 70 MB
-.\.venv\Scripts\python.exe scripts\build_exe.py --bundle-gs --bundle-ocr   # 含 Ghostscript 與 OCR，約 260 MB
+.\.venv\Scripts\python.exe scripts\build_exe.py                            # 不含外部程式，約 55 MB
+.\.venv\Scripts\python.exe scripts\build_exe.py --bundle-gs --bundle-ocr   # 含 Ghostscript 與 OCR，約 146 MB
 ```
 
 - **輸出位置**：`dist\PDFTool\`。
 - **自動驗證**：打包完會用 `--self-check` 檢查以下項目，任一項失敗就會報錯：
   - exe 能不能啟動
-  - pikepdf 與加密支援、pdfium 縮圖、拖放功能是否都有包進去
+  - pikepdf 與加密支援、pdfium 縮圖、縮圖顯示（PIL.ImageTk）、拖放功能是否都有包進去
   - 有內建 Ghostscript 或 OCR 時，exe 是否使用內建的那一份，並實際壓縮一次、辨識一次
+- **排除用不到的模組**：PIL 的 AVIF 圖片支援、lxml、SSL 都不會打包進去，約省 15 MB。
 - **`--bundle-gs`**：複製本機的 `gswin64c.exe`、`gsdll64.dll` 與授權說明，約 25 MB。
-- **`--bundle-ocr`**：複製本機的 `tesseract.exe`，以及它實際需要的 DLL（用 pefile 分析），再加上語言檔與授權說明，約 160 MB。其中 `libtesseract-5.dll` 本身就佔 97 MB。
+- **`--bundle-ocr`**：複製本機的 `tesseract.exe`，以及它實際需要的 DLL（用 pefile 分析），再加上語言檔與授權說明，約 65 MB，其中語言檔佔 44 MB。
+  - **去除除錯資訊**：複製完會用 GNU `strip --strip-debug` 去除除錯資訊。`libtesseract-5.dll` 會從 97 MB 變成 4 MB，程式碼不變，辨識結果也相同。
+  - **`strip` 的來源**：會從環境變數 `STRIP`、PATH，或 winget 安裝的 WinLibs 尋找。找不到時會略過這一步並提示，資料夾會多約 90 MB。
 - **`--shortcut`**：在桌面建立捷徑。
 - **`--skip-build`**：只做驗證，不重新打包。
 

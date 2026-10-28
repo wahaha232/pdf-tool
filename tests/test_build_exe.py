@@ -59,5 +59,34 @@ class BundleGhostscriptTests(unittest.TestCase):
         self.assertFalse(os.path.exists(self.dist))
 
 
+class StripDebugTests(unittest.TestCase):
+    def test_without_strip_returns_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _touch(os.path.join(tmp, "a.dll"))
+            original = build_exe.find_strip
+            build_exe.find_strip = lambda: None
+            try:
+                self.assertIsNone(build_exe.strip_debug(tmp))
+            finally:
+                build_exe.find_strip = original
+
+    @unittest.skipUnless(build_exe.find_strip(), "需要 GNU strip（MinGW binutils）")
+    def test_strips_debug_and_program_still_runs(self):
+        # 用 strip 自己的副本當樣本：MinGW 編譯、帶除錯資訊的機率高，而且處理後可以執行 --version 驗證。
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = os.path.join(tmp, "objdump.exe")
+            source = os.path.join(os.path.dirname(build_exe.find_strip()), "objdump.exe")
+            if not os.path.isfile(source):
+                self.skipTest("找不到 objdump.exe 樣本")
+            import shutil
+            import subprocess
+
+            shutil.copy2(source, sample)
+            saved = build_exe.strip_debug(tmp)
+            self.assertGreaterEqual(saved, 0)
+            out = subprocess.run([sample, "--version"], capture_output=True, text=True, timeout=30)
+            self.assertEqual(out.returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

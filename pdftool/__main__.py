@@ -111,8 +111,13 @@ def main(argv=None):
     PdfToolApp(root, config)
     if args.self_check:
         root.update_idletasks()
+        # 頁面整理的縮圖要靠 PIL.ImageTk 顯示，必須在視窗還在時檢查。
+        from PIL import Image, ImageTk
+
+        thumbnail_ok = ImageTk.PhotoImage(Image.new("RGB", (8, 8), "white")).width() == 8
         root.destroy()
         report = _self_check(config)
+        report["thumbnail_ok"] = thumbnail_ok
         if args.self_check_report:
             with open(args.self_check_report, "w", encoding="utf-8") as fh:
                 json.dump(report, fh, ensure_ascii=False, indent=2)

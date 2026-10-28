@@ -20,6 +20,7 @@ gswin64c.exe 和 gsdll64.dll 複製到 dist\\PDFTool\\ghostscript\\bin，程式�
 """
 
 import argparse
+import glob
 import json
 import os
 import shutil
@@ -47,6 +48,12 @@ def build():
         "--collect-all", "tkinterdnd2",
         "--collect-all", "pypdfium2",
         "--collect-all", "pypdfium2_raw",
+        # 用不到、但會被連帶打包的模組：AVIF 圖片支援（7.5 MB）、lxml（pikepdf 的 XMP 中繼資料才用）、SSL。
+        "--exclude-module", "PIL._avif",
+        "--exclude-module", "PIL.AvifImagePlugin",
+        "--exclude-module", "lxml",
+        "--exclude-module", "ssl",
+        "--exclude-module", "_ssl",
         os.path.join(ROOT, "scripts", "pdftool_entry.py"),
     ]
     subprocess.run(args, check=True, cwd=ROOT)
@@ -125,6 +132,32 @@ def tesseract_dlls(exe):
     return sorted(local[name] for name in needed)
 
 
+def find_strip():
+    """GNU strip（MinGW binutils）：環境變數 STRIP、PATH，或 winget 安裝的 WinLibs。找不到回傳 None。"""
+    candidates = [os.environ.get("STRIP"), shutil.which("strip")]
+    winget = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Packages")
+    candidates += sorted(glob.glob(os.path.join(winget, "*WinLibs*", "mingw64", "bin", "strip.exe")), reverse=True)
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+    return None
+
+
+def strip_debug(folder, strip=None):
+    """去除 MinGW 編譯的 exe／DLL 裡的除錯資訊（Tesseract 的 libtesseract-5.dll 有 93 MB 是除錯資訊）。
+
+    只動檔案裡的除錯區段，程式碼不變。回傳省下的位元組數；沒有 strip 時回傳 None。
+    """
+    strip = strip or find_strip()
+    if not strip:
+        return None
+    files = [os.path.join(folder, n) for n in os.listdir(folder) if n.lower().endswith((".dll", ".exe"))]
+    before = sum(os.path.getsize(p) for p in files)
+    for path in files:
+        subprocess.run([strip, "--strip-debug", path], check=True, capture_output=True)
+    return before - sum(os.path.getsize(p) for p in files)
+
+
 def bundle_tesseract(exe, tessdata_sources, dest_root):
     """把 Tesseract、需要的 DLL、語言檔與授權說明複製到 dest_root\\tesseract。回傳 (資料夾, 語言清單)。"""
     src_dir = os.path.dirname(exe)
@@ -137,6 +170,11 @@ def bundle_tesseract(exe, tessdata_sources, dest_root):
         dlls = [name for name in os.listdir(src_dir) if name.lower().endswith(".dll")]
     for name in [os.path.basename(exe)] + dlls:
         shutil.copy2(os.path.join(src_dir, name), os.path.join(dest, name))
+    saved = strip_debug(dest)
+    if saved is None:
+        print("找不到 strip（MinGW binutils），保留 Tesseract 的除錯資訊，資料夾會多約 90 MB")
+    else:
+        print(f"已去除 Tesseract 的除錯資訊，省下 {saved / 1048576:.1f} MB")
     copied = []
     for name in OCR_DATA + ("pdf",):
         filename = "pdf.ttf" if name == "pdf" else name + ".traineddata"
@@ -175,7 +213,8 @@ def self_check(expect_bundled=False, expect_ocr=False):
     with open(report, encoding="utf-8") as fh:
         result = json.load(fh)
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    if not all(result.get(k) for k in ("ok", "frozen", "drag_and_drop", "encryption_roundtrip", "render_ok")):
+    if not all(result.get(k) for k in ("ok", "frozen", "drag_and_drop", "encryption_roundtrip", "render_ok",
+                                       "thumbnail_ok")):
         raise SystemExit("自我檢查結果不完整，請看上面的內容")
     if expect_bundled and not (result.get("ghostscript_source") == "bundled" and result.get("ghostscript_ran")):
         raise SystemExit("exe 沒有使用內建的 Ghostscript，或內建的 Ghostscript 無法壓縮")
