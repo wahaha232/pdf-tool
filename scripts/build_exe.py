@@ -48,6 +48,13 @@ def build():
         "--collect-all", "tkinterdnd2",
         "--collect-all", "pypdfium2",
         "--collect-all", "pypdfium2_raw",
+        # Sun Valley 主題的 tcl 與圖片；pystray／darkdetect 依作業系統動態載入後端，要明確列出。
+        "--collect-all", "sv_ttk",
+        "--hidden-import", "pystray._win32",
+        "--hidden-import", "darkdetect._windows_detect",
+        # 程式圖示（視窗、通知區域）與 exe 的圖示。
+        "--add-data", os.path.join(ROOT, "pdftool", "assets") + os.pathsep + "pdftool/assets",
+        "--icon", os.path.join(ROOT, "pdftool", "assets", "app.ico"),
         # 用不到、但會被連帶打包的模組：AVIF 圖片支援（7.5 MB）、lxml（pikepdf 的 XMP 中繼資料才用）、SSL。
         "--exclude-module", "PIL._avif",
         "--exclude-module", "PIL.AvifImagePlugin",
@@ -214,7 +221,7 @@ def self_check(expect_bundled=False, expect_ocr=False):
         result = json.load(fh)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if not all(result.get(k) for k in ("ok", "frozen", "drag_and_drop", "encryption_roundtrip", "render_ok",
-                                       "thumbnail_ok")):
+                                       "thumbnail_ok", "theme_ok", "tray_ok")):
         raise SystemExit("自我檢查結果不完整，請看上面的內容")
     if expect_bundled and not (result.get("ghostscript_source") == "bundled" and result.get("ghostscript_ran")):
         raise SystemExit("exe 沒有使用內建的 Ghostscript，或內建的 Ghostscript 無法壓縮")

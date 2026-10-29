@@ -15,9 +15,13 @@ from .ocr import LANG_LABELS as OCR_LANG_LABELS
 from .pageops import merge_pdfs
 from .paths import expand_pdf_paths
 from .pdfops import PasswordIncorrectError, PdfToolError
+from .settings import load_settings, resolve_theme, save_settings
+from .signature import has_digital_signature
+from .tray import TrayIcon
 from .ui_organizer import OrganizerTab
 from .ui_pagetools import PageToolsTab
-from .signature import has_digital_signature
+from .ui_settings import SettingsTab
+from .ui_theme import apply_theme, enable_dpi_awareness, icon_path, set_window_icon, style_listbox, ui_scale
 
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -30,202 +34,241 @@ except Exception:
 
 
 def create_root():
+    enable_dpi_awareness()
     if DND_AVAILABLE:
         return TkinterDnD.Tk()
     return tk.Tk()
 
 
 class PdfToolApp:
-    def __init__(self, root, config):
+    def __init__(self, root, config, settings=None, settings_file=None):
         self.root = root
         self.config = config
+        self.settings_file = settings_file
+        self.settings = settings or load_settings(settings_file)
         self._queue = queue.Queue()
         self._cancel = threading.Event()
         self._worker = None
         self._busy = False
+        self._tray_hint_shown = False
         self.level_var = tk.StringVar(value=config.get("default_level", "recommended"))
         self.status_var = tk.StringVar(value="")
         # "beside"：輸出放在原檔旁邊；"folder"：全部輸出到 self._output_dir。
         self.output_mode = tk.StringVar(value="beside")
         self._output_dir = None
         self.output_dir_var = tk.StringVar(value="（尚未選擇）")
+        self.palette = apply_theme(root, resolve_theme(self.settings["theme"]))
         self._build()
+        self._apply_palette()
         self._refresh_gs_state()
+        self.tray = TrayIcon(icon_path("app.ico"), "PDF 工具",
+                             on_show=lambda: self._queue.put(("tray", "show")),
+                             on_quit=lambda: self._queue.put(("tray", "quit")))
+        root.protocol("WM_DELETE_WINDOW", self._on_close)
+        root.bind("<Unmap>", self._on_unmap, add="+")
         self.root.after(100, self._pump)
+
+    # ---- 外觀與偏好設定 ------------------------------------------------------
+    def _apply_palette(self):
+        style_listbox(self.file_list, self.palette)
+        for tag, key in (("ok", "ok"), ("fail", "fail"), ("cancel", "cancel")):
+            self.tree.tag_configure(tag, foreground=self.palette[key])
+        self.organizer.apply_palette(self.palette)
+
+    def _settings_changed(self, values):
+        theme_changed = values["theme"] != self.settings["theme"]
+        self.settings.update(values)
+        try:
+            save_settings(self.settings, self.settings_file)
+        except OSError as exc:
+            self.status_var.set(f"無法儲存偏好設定：{exc}")
+        if theme_changed:
+            self.palette = apply_theme(self.root, resolve_theme(self.settings["theme"]))
+            self._apply_palette()
+
+    # ---- 通知區域圖示 --------------------------------------------------------
+    def _on_unmap(self, event):
+        if (event.widget is self.root and self.settings["minimize_to_tray"]
+                and self.root.state() == "iconic"):
+            self.root.after(10, self._hide_to_tray)
+
+    def _hide_to_tray(self):
+        self.root.withdraw()
+        self.tray.show()
+        if not self._tray_hint_shown:
+            self._tray_hint_shown = True
+            self.root.after(600, lambda: self.tray.notify(
+                "PDF 工具仍在執行。按一下圖示即可開啟，在圖示上按右鍵可以結束。"))
+
+    def _show_from_tray(self):
+        self.tray.hide()
+        self.root.deiconify()
+        self.root.state("normal")
+        self.root.lift()
+        self.root.focus_force()
+
+    def _on_close(self):
+        if self.settings["close_to_tray"]:
+            self._hide_to_tray()
+        else:
+            self._quit()
+
+    def _quit(self):
+        reasons = []
+        if self._busy:
+            reasons.append("還有檔案正在處理")
+        if getattr(self.organizer, "dirty", False):
+            reasons.append("「頁面整理」的結果還沒有儲存")
+        if reasons:
+            if self.root.state() == "withdrawn":
+                self._show_from_tray()
+            if not messagebox.askyesno("確定要結束？", "、".join(reasons) + "。確定要結束嗎？", parent=self.root):
+                return
+        self._cancel.set()
+        self.tray.hide()
+        self.root.destroy()
 
     def _build(self):
         root = self.root
         root.title("PDF 工具")
-        root.geometry("1000x760")
-        root.minsize(820, 600)
+        scale = ui_scale(root)
+        # 高縮放（例如 1080p＋150%）時，設計尺寸會超出螢幕，所以不超過螢幕的 90%。
+        screen_w, screen_h = root.winfo_screenwidth(), root.winfo_screenheight()
+        width, height = min(int(1060 * scale), int(screen_w * 0.9)), min(int(800 * scale), int(screen_h * 0.88))
+        root.geometry(f"{width}x{height}+{(screen_w - width) // 2}+{max(0, (screen_h - height) // 3)}")
+        root.minsize(min(int(880 * scale), width), min(int(600 * scale), height))
+        set_window_icon(root)
+
+        header = ttk.Frame(root, padding=(18, 14, 18, 6))
+        header.pack(fill="x")
+        logo = tk.PhotoImage(file=icon_path("app.png"))
+        factor = max(1, round(256 / (36 * scale)))
+        self._logo = logo.subsample(factor, factor)
+        ttk.Label(header, image=self._logo).pack(side="left")
+        titles = ttk.Frame(header)
+        titles.pack(side="left", padx=(12, 0))
+        ttk.Label(titles, text="PDF 工具", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(titles, text="壓縮・解除限制・修復・OCR・合併・拆分・頁面整理", style="Muted.TLabel").pack(anchor="w")
+        self.tools_label = ttk.Label(header, text="", style="Muted.TLabel", justify="right")
+        self.tools_label.pack(side="right")
 
         notebook = ttk.Notebook(root)
-        notebook.pack(fill="both", expand=True, padx=6, pady=6)
-        main = ttk.Frame(notebook, padding=10)
+        notebook.pack(fill="both", expand=True, padx=14, pady=(4, 0))
+        self.notebook = notebook
+        main = ttk.Frame(notebook, padding=14)
         notebook.add(main, text="批次處理")
         main.columnconfigure(0, weight=1)
         main.rowconfigure(0, weight=2)
+        main.rowconfigure(4, weight=3)
 
-        files_frame = ttk.LabelFrame(main, text="檔案清單", padding=8)
-        files_frame.grid(row=0, column=0, sticky="nsew", pady=(0, 8))
-        files_frame.columnconfigure(0, weight=1)
-
-        toolbar = ttk.Frame(files_frame)
-        toolbar.grid(row=0, column=0, sticky="ew")
-        ttk.Button(toolbar, text="選擇檔案", command=self._choose_files).pack(side="left")
-        ttk.Button(toolbar, text="加入資料夾", command=self._choose_folder).pack(
-            side="left", padx=(6, 0)
-        )
-        ttk.Button(toolbar, text="移除所選", command=self._remove_selected).pack(
-            side="left", padx=(6, 0)
-        )
-        ttk.Button(toolbar, text="清空清單", command=self._clear_files).pack(
-            side="left", padx=(6, 0)
-        )
-        ttk.Button(toolbar, text="▲ 上移", command=lambda: self._move_selected(-1)).pack(
-            side="left", padx=(12, 0)
-        )
-        ttk.Button(toolbar, text="▼ 下移", command=lambda: self._move_selected(1)).pack(
-            side="left", padx=(6, 0)
-        )
-        hint = (
-            "（可拖放 PDF 或資料夾；合併依清單順序）"
-            if DND_AVAILABLE
-            else "（此環境不支援拖放，請使用「選擇檔案」或「加入資料夾」）"
-        )
-        ttk.Label(toolbar, text=hint, foreground="#666666").pack(side="left", padx=(10, 0))
-
-        list_frame = ttk.Frame(files_frame)
-        list_frame.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
-        list_frame.columnconfigure(0, weight=1)
-        list_frame.rowconfigure(0, weight=1)
-        self.file_list = tk.Listbox(
-            list_frame, selectmode="extended", height=7, activestyle="dotbox"
-        )
-        scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.file_list.yview)
+        # ---- 檔案清單 ----
+        files = ttk.LabelFrame(main, text="檔案", padding=10)
+        files.grid(row=0, column=0, sticky="nsew")
+        files.columnconfigure(0, weight=1)
+        files.rowconfigure(1, weight=1)
+        bar = ttk.Frame(files)
+        bar.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+        ttk.Button(bar, text="＋ 選擇檔案", command=self._choose_files).pack(side="left")
+        ttk.Button(bar, text="＋ 加入資料夾", command=self._choose_folder).pack(side="left", padx=(6, 0))
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=10)
+        ttk.Button(bar, text="▲", width=3, command=lambda: self._move_selected(-1)).pack(side="left")
+        ttk.Button(bar, text="▼", width=3, command=lambda: self._move_selected(1)).pack(side="left", padx=(4, 0))
+        ttk.Button(bar, text="清空清單", command=self._clear_files).pack(side="right")
+        ttk.Button(bar, text="移除所選", command=self._remove_selected).pack(side="right", padx=(0, 6))
+        hint = ("可直接拖放 PDF 或資料夾；▲▼ 調整合併順序" if DND_AVAILABLE
+                else "此環境不支援拖放，請用「選擇檔案」或「加入資料夾」")
+        ttk.Label(bar, text=hint, style="Muted.TLabel").pack(side="left", padx=(12, 0))
+        self.file_list = tk.Listbox(files, selectmode="extended", height=7, activestyle="none")
+        scroll = ttk.Scrollbar(files, orient="vertical", command=self.file_list.yview)
         self.file_list.configure(yscrollcommand=scroll.set)
-        self.file_list.grid(row=0, column=0, sticky="nsew")
-        scroll.grid(row=0, column=1, sticky="ns")
+        self.file_list.grid(row=1, column=0, sticky="nsew")
+        scroll.grid(row=1, column=1, sticky="ns")
         if DND_AVAILABLE:
             self.file_list.drop_target_register(DND_FILES)
             self.file_list.dnd_bind("<<Drop>>", self._on_drop)
 
-        level_frame = ttk.LabelFrame(main, text="選項", padding=8)
-        level_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
-        for index, key in enumerate(("extreme", "recommended", "low")):
-            ttk.Radiobutton(
-                level_frame,
-                text=f"{LEVEL_LABELS[key]}（{LEVELS[key]}）",
-                value=key,
-                variable=self.level_var,
-            ).grid(row=0, column=index, padx=(0, 18), sticky="w")
-        ttk.Label(
-            level_frame,
-            text="等級越低，畫質越好、檔案越大",
-            foreground="#666666",
-        ).grid(row=0, column=3, sticky="w")
+        # ---- 選項：壓縮等級、OCR、輸出位置 ----
+        options = ttk.Frame(main)
+        options.grid(row=1, column=0, sticky="ew", pady=(12, 0))
+        options.columnconfigure(0, weight=1)
+        options.columnconfigure(1, weight=1)
 
-        output_frame = ttk.Frame(level_frame)
-        output_frame.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(8, 0))
-        output_frame.columnconfigure(4, weight=1)
-        ttk.Label(output_frame, text="輸出位置：").grid(row=0, column=0, sticky="w")
-        ttk.Radiobutton(
-            output_frame, text="原檔旁邊", value="beside", variable=self.output_mode
-        ).grid(row=0, column=1, padx=(0, 12), sticky="w")
-        ttk.Radiobutton(
-            output_frame,
-            text="指定資料夾",
-            value="folder",
-            variable=self.output_mode,
-            command=self._ensure_output_dir,
-        ).grid(row=0, column=2, sticky="w")
-        ttk.Button(output_frame, text="選擇…", command=self._choose_output_dir).grid(
-            row=0, column=3, padx=(6, 8), sticky="w"
-        )
-        ttk.Label(output_frame, textvariable=self.output_dir_var, foreground="#666666").grid(
-            row=0, column=4, sticky="w"
-        )
+        level_box = ttk.LabelFrame(options, text="壓縮等級", padding=10)
+        level_box.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        for key in ("extreme", "recommended", "low"):
+            ttk.Radiobutton(level_box, text=f"{LEVEL_LABELS[key]}（{LEVELS[key]}）", value=key,
+                            variable=self.level_var).pack(side="left", padx=(0, 14))
+        ttk.Label(level_box, text="越低畫質越好", style="Muted.TLabel").pack(side="right")
 
-        ocr_frame = ttk.Frame(level_frame)
-        ocr_frame.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(8, 0))
-        ttk.Label(ocr_frame, text="OCR 語言：").pack(side="left")
+        ocr_box = ttk.LabelFrame(options, text="OCR 語言", padding=10)
+        ocr_box.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
         self.ocr_lang_vars = {}
         for lang in ("chi_tra", "chi_sim", "eng"):
             var = tk.BooleanVar(value=lang in ("chi_tra", "eng"))
             available = lang in self.config.get("ocr_languages", [])
-            ttk.Checkbutton(ocr_frame, text=OCR_LANG_LABELS[lang], variable=var,
+            ttk.Checkbutton(ocr_box, text=OCR_LANG_LABELS[lang], variable=var,
                             state="normal" if available else "disabled").pack(side="left", padx=(0, 10))
             if available:
                 self.ocr_lang_vars[lang] = var
         self.ocr_skip_text = tk.BooleanVar(value=True)
-        ttk.Checkbutton(ocr_frame, text="略過已有文字的頁面", variable=self.ocr_skip_text).pack(
-            side="left", padx=(10, 0)
-        )
+        ttk.Checkbutton(ocr_box, text="略過已有文字的頁面", variable=self.ocr_skip_text).pack(side="right")
 
-        action_frame = ttk.Frame(main)
-        action_frame.grid(row=2, column=0, sticky="ew", pady=(0, 6))
-        self.compress_button = ttk.Button(
-            action_frame, text="壓縮所選檔案", command=self._start_compress
-        )
-        self.compress_button.pack(side="left")
-        self.unlock_button = ttk.Button(
-            action_frame, text="解除複製限制", command=self._start_unlock
-        )
-        self.unlock_button.pack(side="left", padx=(6, 0))
-        self.repair_button = ttk.Button(action_frame, text="修復 PDF", command=self._start_repair)
-        self.repair_button.pack(side="left", padx=(6, 0))
-        self.ocr_button = ttk.Button(action_frame, text="OCR（加上文字層）", command=self._start_ocr)
-        self.ocr_button.pack(side="left", padx=(6, 0))
-        self.merge_button = ttk.Button(action_frame, text="合併成一個 PDF…", command=self._start_merge)
-        self.merge_button.pack(side="left", padx=(6, 0))
-        self.cancel_button = ttk.Button(
-            action_frame, text="取消", command=self._cancel_clicked, state="disabled"
-        )
-        self.cancel_button.pack(side="left", padx=(12, 0))
+        output_box = ttk.LabelFrame(options, text="輸出位置", padding=10)
+        output_box.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        ttk.Radiobutton(output_box, text="原檔旁邊", value="beside", variable=self.output_mode).pack(side="left")
+        ttk.Radiobutton(output_box, text="指定資料夾", value="folder", variable=self.output_mode,
+                        command=self._ensure_output_dir).pack(side="left", padx=(14, 0))
+        ttk.Button(output_box, text="選擇…", command=self._choose_output_dir).pack(side="left", padx=(8, 10))
+        ttk.Label(output_box, textvariable=self.output_dir_var, style="Muted.TLabel").pack(side="left")
+
+        # ---- 動作 ----
+        actions = ttk.Frame(main)
+        actions.grid(row=2, column=0, sticky="ew", pady=(14, 0))
+        self.compress_button = ttk.Button(actions, text="壓縮", style="Accent.TButton", command=self._start_compress)
+        self.unlock_button = ttk.Button(actions, text="解除複製限制", command=self._start_unlock)
+        self.repair_button = ttk.Button(actions, text="修復", command=self._start_repair)
+        self.ocr_button = ttk.Button(actions, text="OCR 加上文字層", command=self._start_ocr)
+        self.merge_button = ttk.Button(actions, text="合併成一個 PDF…", command=self._start_merge)
+        for index, button in enumerate((self.compress_button, self.unlock_button, self.repair_button,
+                                        self.ocr_button, self.merge_button)):
+            button.pack(side="left", padx=(0 if index == 0 else 6, 0))
+        self.cancel_button = ttk.Button(actions, text="取消", command=self._cancel_clicked, state="disabled")
+        self.cancel_button.pack(side="right")
         self._action_buttons = [self.compress_button, self.unlock_button, self.repair_button,
                                 self.ocr_button, self.merge_button]
 
-        self.gs_label = ttk.Label(main, text="", wraplength=850)
-        self.gs_label.grid(row=3, column=0, sticky="ew", pady=(0, 6))
-        self.progress = ttk.Progressbar(main, mode="determinate", maximum=1)
-        self.progress.grid(row=4, column=0, sticky="ew")
+        progress_row = ttk.Frame(main)
+        progress_row.grid(row=3, column=0, sticky="ew", pady=(12, 0))
+        progress_row.columnconfigure(0, weight=1)
+        self.progress = ttk.Progressbar(progress_row, mode="determinate", maximum=1)
+        self.progress.grid(row=0, column=0, sticky="ew")
+        ttk.Label(progress_row, textvariable=self.status_var, style="Muted.TLabel").grid(
+            row=1, column=0, sticky="w", pady=(4, 0))
 
-        results_frame = ttk.LabelFrame(main, text="處理結果", padding=8)
-        results_frame.grid(row=5, column=0, sticky="nsew", pady=(8, 0))
-        results_frame.columnconfigure(0, weight=1)
-        results_frame.rowconfigure(0, weight=1)
-        main.rowconfigure(5, weight=3)
-        dnd = DND_FILES if DND_AVAILABLE else None
-        self.page_tools = PageToolsTab(notebook, dnd)
-        self.organizer = OrganizerTab(notebook, dnd)
+        # ---- 結果 ----
+        results = ttk.LabelFrame(main, text="處理結果", padding=10)
+        results.grid(row=4, column=0, sticky="nsew", pady=(10, 0))
+        results.columnconfigure(0, weight=1)
+        results.rowconfigure(0, weight=1)
         columns = ("file", "action", "before", "after", "change", "duration", "status")
         headings = {
-            "file": ("檔案", 210),
-            "action": ("動作", 80),
-            "before": ("處理前", 90),
-            "after": ("處理後", 90),
-            "change": ("變化", 70),
-            "duration": ("耗時", 90),
-            "status": ("結果", 210),
+            "file": ("檔案", 220), "action": ("動作", 80), "before": ("處理前", 90), "after": ("處理後", 90),
+            "change": ("變化", 70), "duration": ("耗時", 90), "status": ("結果", 240),
         }
-        self.tree = ttk.Treeview(results_frame, columns=columns, show="headings", height=8)
+        self.tree = ttk.Treeview(results, columns=columns, show="headings", height=7)
         for column in columns:
             text, width = headings[column]
-            self.tree.heading(column, text=text)
-            self.tree.column(column, width=width, anchor="w", stretch=column == "status")
-        tree_scroll = ttk.Scrollbar(
-            results_frame, orient="vertical", command=self.tree.yview
-        )
+            self.tree.heading(column, text=text, anchor="w")
+            self.tree.column(column, width=int(width * scale), anchor="w", stretch=column == "status")
+        tree_scroll = ttk.Scrollbar(results, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=tree_scroll.set)
         self.tree.grid(row=0, column=0, sticky="nsew")
         tree_scroll.grid(row=0, column=1, sticky="ns")
-        self.tree.tag_configure("ok", foreground="#1b5e20")
-        self.tree.tag_configure("fail", foreground="#b71c1c")
-        self.tree.tag_configure("cancel", foreground="#8d6e63")
 
-        ttk.Label(main, textvariable=self.status_var, wraplength=850).grid(
-            row=6, column=0, sticky="ew", pady=(6, 0)
-        )
+        dnd = DND_FILES if DND_AVAILABLE else None
+        self.page_tools = PageToolsTab(notebook, dnd)
+        self.organizer = OrganizerTab(notebook, dnd)
+        self.settings_tab = SettingsTab(notebook, self.settings, self._settings_changed, "")
 
     # >>> [雲端] L3 狀態列顯示 Ghostscript 版本
     def _gs_version_text(self):
@@ -263,8 +306,9 @@ class PdfToolApp:
             ocr_text = f"OCR：Tesseract（{where}），語言：{names}"
         else:
             ocr_text = "OCR：找不到 Tesseract 或語言檔，OCR 功能已停用"
-        ok = self.config.get("ghostscript_available") and self.config.get("ocr_available")
-        self.gs_label.configure(text=f"{gs_text}\n{ocr_text}", foreground="#1b5e20" if ok else "#b71c1c")
+        self.settings_tab.status_var.set(f"{gs_text}\n{ocr_text}")
+        marks = [("壓縮", self.config.get("ghostscript_available")), ("OCR", self.config.get("ocr_available"))]
+        self.tools_label.configure(text="　".join(f"{'✓' if ok else '✕'} {name}" for name, ok in marks))
         self._enable_actions()
         warnings = self.config.get("warnings") or []
         if warnings:
@@ -573,9 +617,15 @@ class PdfToolApp:
             self._busy = False
             self.cancel_button.configure(state="disabled")
             self._enable_actions()
-            self.status_var.set(
-                "完成：成功 {ok}、失敗 {failed}、取消 {cancelled}".format(**summary)
-            )
+            text = "完成：成功 {ok}、失敗 {failed}、取消 {cancelled}".format(**summary)
+            self.status_var.set(text)
+            if self.tray.visible and self.settings["notify_when_done"]:
+                self.tray.notify(text)
+        elif kind == "tray":
+            if message[1] == "show":
+                self._show_from_tray()
+            elif message[1] == "quit":
+                self._quit()
 
 
 def main():

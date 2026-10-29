@@ -9,11 +9,9 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from .organizer import Organizer
 from .pdfops import PasswordIncorrectError, PdfToolError
 
-THUMB = 150           # 縮圖長邊（像素）
+THUMB = 150           # 縮圖長邊（96 DPI 下的像素，實際會乘上螢幕縮放倍率）
 CELL_W, CELL_H = 176, 206
 PAD = 10
-SELECT_COLOR = "#1e88e5"
-DROP_COLOR = "#e53935"
 
 
 class OrganizerTab:
@@ -30,6 +28,12 @@ class OrganizerTab:
         self._results = queue.Queue()
         self._drag = None
         self.status_var = tk.StringVar(value="按「開啟 PDF」或把 PDF 拖進來開始。")
+        from .ui_theme import PALETTES, ui_scale
+
+        scale = ui_scale(self.frame)
+        self.thumb = int(THUMB * scale)
+        self.cell_w, self.cell_h, self.pad = int(CELL_W * scale), int(CELL_H * scale), int(PAD * scale)
+        self.palette = PALETTES["light"]
         self._build(dnd_files)
         threading.Thread(target=self._render_worker, daemon=True).start()
         self.frame.after(80, self._collect_thumbnails)
@@ -60,11 +64,11 @@ class OrganizerTab:
             button.pack(side="left", padx=(0, 4))
             self._buttons[text] = button
         ttk.Label(self.frame, text="拖曳縮圖可以調整順序；Ctrl／Shift 可多選；Delete 刪除、Ctrl+Z 復原、Ctrl+A 全選。"
-                                   "「插入」會放在選取的頁面後面。", foreground="#666666").pack(fill="x", pady=(6, 4))
+                                   "「插入」會放在選取的頁面後面。", style="Muted.TLabel").pack(fill="x", pady=(6, 4))
 
         holder = ttk.Frame(self.frame)
         holder.pack(fill="both", expand=True)
-        self.canvas = tk.Canvas(holder, background="#f2f2f2", highlightthickness=0, takefocus=True)
+        self.canvas = tk.Canvas(holder, background=self.palette["canvas_bg"], highlightthickness=0, takefocus=True)
         scroll = ttk.Scrollbar(holder, orient="vertical", command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=scroll.set)
         self.canvas.pack(side="left", fill="both", expand=True)
@@ -85,13 +89,18 @@ class OrganizerTab:
             c.dnd_bind("<<Drop>>", self._on_drop)
         self._sync_buttons()
 
+    def apply_palette(self, palette):
+        self.palette = palette
+        self.canvas.configure(background=palette["canvas_bg"])
+        self._redraw()
+
     def _columns(self):
-        return max(1, (self.canvas.winfo_width() - PAD) // CELL_W)
+        return max(1, (self.canvas.winfo_width() - self.pad) // self.cell_w)
 
     def _cell_origin(self, position):
         cols = self._columns()
         row, col = divmod(position, cols)
-        return PAD + col * CELL_W, PAD + row * CELL_H
+        return self.pad + col * self.cell_w, self.pad + row * self.cell_h
 
     def _redraw(self, drop_at=None):
         c = self.canvas
@@ -100,32 +109,32 @@ class OrganizerTab:
         for pos, page in enumerate(self.org.pages):
             x, y = self._cell_origin(pos)
             if pos in self.selected:
-                c.create_rectangle(x - 4, y - 4, x + CELL_W - 12, y + CELL_H - 12, outline=SELECT_COLOR,
-                                   width=3, fill="#dbeafe")
+                c.create_rectangle(x - 4, y - 4, x + self.cell_w - 12, y + self.cell_h - 12, outline=self.palette["accent"],
+                                   width=3, fill=self.palette["selected_cell"])
             key = (page.source, page.index, page.rotation)
             image = self._images.get(key)
-            cx = x + (CELL_W - 16) // 2
+            cx = x + (self.cell_w - 16) // 2
             if image is not None:
-                c.create_image(cx, y + THUMB // 2 + 4, image=image)
+                c.create_image(cx, y + self.thumb // 2 + 4, image=image)
             else:
-                c.create_rectangle(cx - 50, y + 10, cx + 50, y + THUMB, fill="white", outline="#cccccc")
-                c.create_text(cx, y + THUMB // 2, text="載入中…", fill="#999999")
+                c.create_rectangle(cx - 50, y + 10, cx + 50, y + self.thumb, fill=self.palette["card_bg"], outline=self.palette["card_border"])
+                c.create_text(cx, y + self.thumb // 2, text="載入中…", fill=self.palette["muted"])
                 self._request(page)
             label = str(pos + 1)
             if len(sources) > 1:
                 label += f"｜{os.path.splitext(os.path.basename(page.source))[0][:10]} p{page.index + 1}"
             if page.rotation:
                 label += f"｜{page.rotation}°"
-            c.create_text(cx, y + THUMB + 22, text=label, fill="#333333")
+            c.create_text(cx, y + self.thumb + 22, text=label, fill=self.palette["text"])
         if drop_at is not None:
             if drop_at < len(self.org.pages):
                 x, y = self._cell_origin(drop_at)
             else:
                 x, y = self._cell_origin(len(self.org.pages) - 1)
-                x += CELL_W - 8
-            c.create_line(x - 7, y - 4, x - 7, y + CELL_H - 12, fill=DROP_COLOR, width=4)
+                x += self.cell_w - 8
+            c.create_line(x - 7, y - 4, x - 7, y + self.cell_h - 12, fill=self.palette["drop"], width=4)
         rows = (len(self.org.pages) + self._columns() - 1) // self._columns()
-        c.configure(scrollregion=(0, 0, c.winfo_width(), PAD * 2 + rows * CELL_H))
+        c.configure(scrollregion=(0, 0, c.winfo_width(), self.pad * 2 + rows * self.cell_h))
 
     # ---- 縮圖（背景執行緒；pdfium 只在這條執行緒使用） -------------------------
     def _request(self, page):
@@ -141,7 +150,7 @@ class OrganizerTab:
         while True:
             key, password = self._requests.get()
             try:
-                image = renderer.thumbnail(key[0], key[1], THUMB, password=password, rotation=key[2])
+                image = renderer.thumbnail(key[0], key[1], self.thumb, password=password, rotation=key[2])
             except Exception:
                 image = None
             self._results.put((key, image))
@@ -166,8 +175,8 @@ class OrganizerTab:
     # ---- 滑鼠：選取與拖曳 ---------------------------------------------------
     def _position_at(self, event):
         x, y = self.canvas.canvasx(event.x), self.canvas.canvasy(event.y)
-        col, row = int((x - PAD) // CELL_W), int((y - PAD) // CELL_H)
-        if x < PAD or y < PAD or col >= self._columns():
+        col, row = int((x - self.pad) // self.cell_w), int((y - self.pad) // self.cell_h)
+        if x < self.pad or y < self.pad or col >= self._columns():
             return None
         pos = row * self._columns() + col
         return pos if pos < len(self.org.pages) else None
@@ -175,8 +184,8 @@ class OrganizerTab:
     def _drop_index_at(self, event):
         x, y = self.canvas.canvasx(event.x), self.canvas.canvasy(event.y)
         cols = self._columns()
-        row = max(0, int((y - PAD) // CELL_H))
-        col = max(0, min(cols, int((x - PAD + CELL_W / 2) // CELL_W)))
+        row = max(0, int((y - self.pad) // self.cell_h))
+        col = max(0, min(cols, int((x - self.pad + self.cell_w / 2) // self.cell_w)))
         return max(0, min(len(self.org.pages), row * cols + col))
 
     def _on_press(self, event):

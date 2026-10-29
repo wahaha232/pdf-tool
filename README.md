@@ -1,10 +1,10 @@
 # PDF 工具
 
-Windows 桌面小工具，使用 Python 3.10 以上與 tkinter 開發。輸出一律另存新檔，不覆寫原檔。
+Windows 桌面小工具，使用 Python 3.10 以上與 tkinter 開發，介面套用 [Sun Valley](https://github.com/rdbende/Sun-Valley-ttk-theme) 主題（Windows 11 風格，有淺色和深色）。輸出一律另存新檔，不覆寫原檔。
 
 ## 功能
 
-視窗分成三個分頁：
+視窗分成四個分頁：
 
 ### 批次處理（可一次處理多個檔案）
 
@@ -37,6 +37,22 @@ Windows 桌面小工具，使用 Python 3.10 以上與 tkinter 開發。輸出�
 - **插入其他 PDF**：會插在選取的頁面後面，也可以直接把 PDF 拖進縮圖區。
 - **復原**：Ctrl+Z。
 - **另存新檔**：整理完按「另存新檔」，才會產生新的 PDF。
+
+### 設定
+
+- **外觀**：跟隨 Windows、淺色、深色，切換後立即生效，標題列也會跟著變色。
+- **縮到通知區域（右下角圖示區）**：
+  - 「按最小化時縮到通知區域」：預設開啟。
+  - 「按 ✕ 時縮到通知區域，不結束程式」：預設關閉。開啟後，要結束程式請在圖示上按右鍵 →「結束」。
+  - 按一下通知區域的圖示就會重新開啟視窗。
+  - 第一次縮到通知區域時會跳出提示；視窗藏著時處理完成也會跳出通知，這項可以關閉。
+- **外部程式**：顯示 Ghostscript 和 Tesseract 的版本、位置，以及可用的 OCR 語言。
+
+偏好設定存在 `%APPDATA%\PDFTool\settings.json`，換版本或重新打包都會保留。
+
+結束程式時，如果還有檔案在處理，或「頁面整理」的結果還沒儲存，會先詢問。
+
+高解析度螢幕（125%、150% 縮放）下文字清楚不模糊，視窗大小會自動配合螢幕。
 
 ## 外部程式：Ghostscript 與 Tesseract
 
@@ -143,4 +159,8 @@ python -m venv .venv
 - **pikepdf**：MPL-2.0。
 - **pypdfium2**：Apache-2.0／BSD-3-Clause（內含 PDFium）。
 - **tkinterdnd2**：MIT。
+- **sv-ttk**（Sun Valley 主題）：MIT。
+- **pystray**（通知區域圖示）：LGPL-3.0。本程式以一般 Python 套件的方式匯入使用，沒有修改它的原始碼。
+- **darkdetect**（偵測 Windows 淺色／深色模式）：BSD-3-Clause。
 - **ReportLab**：BSD，只有產生測試資料時使用。
+- 程式圖示由 `scripts/make_icon.py` 產生。

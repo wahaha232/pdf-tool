@@ -37,7 +37,7 @@ class PageToolsTab:
         file_label = ttk.Label(f, textvariable=self.file_var, relief="sunken", padding=(6, 3))
         file_label.grid(row=0, column=1, sticky="ew")
         ttk.Button(f, text="選擇…", command=self._choose_file).grid(row=0, column=2, padx=(6, 0))
-        ttk.Label(f, textvariable=self.info_var, foreground="#666666").grid(
+        ttk.Label(f, textvariable=self.info_var, style="Muted.TLabel").grid(
             row=1, column=1, sticky="w", pady=(2, 10))
         if dnd_files:
             file_label.drop_target_register(dnd_files)
@@ -71,14 +71,14 @@ class PageToolsTab:
         ttk.Label(pages, text="頁碼：").grid(row=0, column=0, sticky="w")
         self.pages_entry = ttk.Entry(pages, textvariable=self.pages_var)
         self.pages_entry.grid(row=0, column=1, sticky="ew")
-        ttk.Label(pages, text="例如 1-3, 5, 8-（「8-」表示第 8 頁到最後一頁）", foreground="#666666").grid(
+        ttk.Label(pages, text="例如 1-3, 5, 8-（「8-」表示第 8 頁到最後一頁）", style="Muted.TLabel").grid(
             row=1, column=1, sticky="w")
 
         out = ttk.Frame(f)
         out.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(10, 0))
         out.columnconfigure(1, weight=1)
         ttk.Label(out, text="輸出到：").grid(row=0, column=0, sticky="w")
-        ttk.Label(out, textvariable=self.out_var, foreground="#666666").grid(row=0, column=1, sticky="w")
+        ttk.Label(out, textvariable=self.out_var, style="Muted.TLabel").grid(row=0, column=1, sticky="w")
         ttk.Button(out, text="選擇…", command=self._choose_out_dir).grid(row=0, column=2, padx=(6, 0))
         ttk.Button(out, text="原檔資料夾", command=self._reset_out_dir).grid(row=0, column=3, padx=(6, 0))
 
@@ -88,7 +88,7 @@ class PageToolsTab:
         self.run_button.pack(side="left")
         self.open_button = ttk.Button(actions, text="開啟輸出資料夾", command=self._open_output, state="disabled")
         self.open_button.pack(side="left", padx=(6, 0))
-        ttk.Label(f, textvariable=self.result_var, wraplength=820).grid(
+        ttk.Label(f, textvariable=self.result_var, wraplength=1200).grid(
             row=6, column=0, columnspan=3, sticky="w", pady=(10, 0))
 
     # ---- 狀態 ---------------------------------------------------------------
