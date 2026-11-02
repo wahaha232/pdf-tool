@@ -8,7 +8,7 @@ import os
 from dataclasses import dataclass, replace
 
 from .pageops import _new_from, open_pdf
-from .pdfops import PasswordIncorrectError
+from .pdfops import PasswordIncorrectError, ensure_distinct
 
 
 @dataclass(frozen=True)
@@ -125,6 +125,8 @@ class Organizer:
     def save(self, dst):
         if not self.pages:
             raise ValueError("沒有任何頁面可以儲存")
+        for source in {page.source for page in self.pages}:
+            ensure_distinct(source, dst)
         opened = {}
         try:
             for page in self.pages:

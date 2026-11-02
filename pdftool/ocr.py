@@ -14,7 +14,7 @@ import pikepdf
 import pypdfium2 as pdfium
 
 from .pageops import open_pdf, save_pdf
-from .pdfops import PasswordIncorrectError, PdfToolError
+from .pdfops import PasswordIncorrectError, PdfToolError, ensure_distinct
 
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 EXE_NAME = "tesseract.exe"
@@ -133,6 +133,7 @@ def ocr_pdf(src, dst, tesseract_exe, tessdata_dir, langs=DEFAULT_LANGS, dpi=300,
     progress(已處理頁數, 總頁數) 每處理一頁呼叫一次。取消時拋出 OcrCancelled，不留下輸出檔。
     回傳 {"pages": 總頁數, "ocr_pages": 做了 OCR 的頁數, "skipped_pages": 略過的頁數}。
     """
+    ensure_distinct(src, dst)
     if not tesseract_exe or not os.path.isfile(tesseract_exe):
         raise PdfToolError("找不到 Tesseract，無法執行 OCR")
     missing = [lang for lang in langs if lang not in available_languages(tessdata_dir)]

@@ -9,7 +9,7 @@ import re
 
 import pikepdf
 
-from .pdfops import PasswordIncorrectError, PdfToolError
+from .pdfops import PasswordIncorrectError, PdfToolError, ensure_distinct, remove_quietly
 
 _RANGE = re.compile(r"^(\d*)\s*-\s*(\d*)$")
 
@@ -84,17 +84,17 @@ def open_pdf(path, password=None):
 
 
 def save_pdf(pdf, dst):
-    """先存成 dst.part 再改名；輸出不加密（解除原檔的權限限制）。"""
+    """先存成 dst.part 再改名；輸出不加密（解除原檔的權限限制）。不能存回開啟的那個檔案。"""
+    dst = os.fspath(dst)
+    source = getattr(pdf, "filename", None)
+    if source and os.path.isfile(source):
+        ensure_distinct(source, dst)
     part = dst + ".part"
     try:
         pdf.save(part)
         os.replace(part, dst)
     except Exception:
-        try:
-            if os.path.exists(part):
-                os.remove(part)
-        except OSError:
-            pass
+        remove_quietly(part)
         raise
     return dst
 
@@ -116,6 +116,8 @@ def merge_pdfs(sources, dst, password_provider=None):
     """依清單順序合併成一份；password_provider(path) 用在需要開啟密碼的檔案。"""
     if len(sources) < 2:
         raise ValueError("合併至少需要 2 個檔案")
+    for path in sources:
+        ensure_distinct(path, dst)
     opened = []
     try:
         for path in sources:
@@ -173,6 +175,7 @@ def _unique(path):
 
 def remove_pages(src, dst, ranges, password=None):
     """移除指定頁面，其餘頁面照原順序另存。不能移除全部頁面。"""
+    ensure_distinct(src, dst)
     with open_pdf(src, password) as pdf:
         count = len(pdf.pages)
         removed = set(page_set(ranges, count))
@@ -185,6 +188,7 @@ def remove_pages(src, dst, ranges, password=None):
 
 def extract_pages(src, dst, ranges, password=None):
     """依輸入順序提取頁面成一份新檔（「3, 1」會先放第 3 頁）。重複的頁碼只取一次。"""
+    ensure_distinct(src, dst)
     with open_pdf(src, password) as pdf:
         count = len(pdf.pages)
         order = []

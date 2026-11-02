@@ -564,13 +564,19 @@ class PdfToolApp:
         self.status_var.set("正在取消…")
 
     def _pump(self):
+        # 不論處理訊息時發生什麼錯誤，都要重新排程，否則之後的進度、密碼詢問都不會再處理。
         try:
             while True:
-                message = self._queue.get_nowait()
-                self._handle(message)
-        except queue.Empty:
-            pass
-        self.root.after(100, self._pump)
+                try:
+                    message = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    self._handle(message)
+                except Exception as exc:
+                    self.status_var.set(f"介面處理訊息時發生錯誤：{type(exc).__name__}: {exc}")
+        finally:
+            self.root.after(100, self._pump)
 
     def _handle(self, message):
         kind = message[0]

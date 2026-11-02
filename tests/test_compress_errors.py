@@ -6,7 +6,7 @@ from unittest import mock
 
 from support import PROJECT  # noqa: F401
 
-import pdftool.compress as compress_module
+import pdftool.proc as compress_module  # Ghostscript 由 proc.run_process 啟動
 from pdftool.compress import compress_pdf
 
 
@@ -38,19 +38,36 @@ def _fake_popen(payload, captured):
     return factory
 
 
+def _pdf_bytes(pages, padding=0):
+    """pages 頁的空白 PDF；padding 加在頁面內容裡，用來控制檔案大小。"""
+    import io
+
+    import pikepdf
+
+    pdf = pikepdf.new()
+    for _ in range(pages):
+        pdf.add_blank_page()
+        if padding:
+            pdf.pages[-1].Contents = pdf.make_stream(b"%" + b"x" * padding + b"\n")
+    buffer = io.BytesIO()
+    pdf.save(buffer, compress_streams=False)
+    return buffer.getvalue()
+
+
 class CompressOutputPathTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.src = os.path.join(self.tmp.name, "a.pdf")
+        self.original = _pdf_bytes(3, padding=2000)
         with open(self.src, "wb") as fh:
-            fh.write(b"%PDF-1.4\n")
+            fh.write(self.original)
         self.dst = os.path.join(self.tmp.name, "a_compressed.pdf")
 
     def test_writes_to_part_file_then_renames_to_destination(self):
         captured = {}
         with mock.patch.object(
-            compress_module.subprocess, "Popen", _fake_popen(b"tiny", captured)
+            compress_module.subprocess, "Popen", _fake_popen(_pdf_bytes(3), captured)
         ):
             result = compress_pdf(self.src, self.dst, "ebook", sys.executable)
         self.assertEqual(captured["output"], self.dst + ".part")
@@ -63,7 +80,7 @@ class CompressOutputPathTests(unittest.TestCase):
         with mock.patch.object(
             compress_module.subprocess,
             "Popen",
-            _fake_popen(b"y" * 1000, {}),
+            _fake_popen(_pdf_bytes(3, padding=5000), {}),
         ):
             result = compress_pdf(self.src, self.dst, "ebook", sys.executable)
         self.assertFalse(result["ok"])
@@ -71,7 +88,7 @@ class CompressOutputPathTests(unittest.TestCase):
         self.assertFalse(os.path.exists(self.dst))
         self.assertFalse(os.path.exists(self.dst + ".part"))
         with open(self.src, "rb") as fh:
-            self.assertEqual(fh.read(), b"%PDF-1.4\n")
+            self.assertEqual(fh.read(), self.original)
 
 
 class CompressErrorTests(unittest.TestCase):

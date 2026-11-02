@@ -1,21 +1,26 @@
 """Ghostscript 壓縮。"""
 
 import os
-import subprocess
-import time
+
+import pikepdf
 
 from .config import LEVELS, normalize_level
+from .pdfops import count_pages, ensure_distinct, remove_quietly
+from .proc import ProcessCancelled, ProcessTimeout, run_process
 
-_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+def gs_output_path(path):
+    """Ghostscript 會把輸出檔名裡的 %d 之類當成頁碼格式；% 要寫成 %% 才是字面上的 %。"""
+    return str(path).replace("%", "%%")
 
 
-def build_gs_args(gs_exe, src, dst, level):
+def build_gs_args(gs_exe, src, dst, level, password=None):
     key = normalize_level(level)
     if not gs_exe or not str(gs_exe).strip():
         raise ValueError("Ghostscript 執行檔路徑不可為空")
     if not src or not dst:
         raise ValueError("來源與輸出檔路徑不可為空")
-    return [
+    args = [
         str(gs_exe),
         "-dBATCH",
         "-dNOPAUSE",
@@ -24,20 +29,27 @@ def build_gs_args(gs_exe, src, dst, level):
         "-sDEVICE=pdfwrite",
         "-dCompatibilityLevel=1.5",
         f"-dPDFSETTINGS={LEVELS[key]}",
-        f"-sOutputFile={dst}",
-        str(src),
+        f"-sOutputFile={gs_output_path(dst)}",
     ]
+    if password:
+        args.append(f"-sPDFPassword={password}")
+    args.append(str(src))
+    return args
 
 
-def _remove(path):
+def _output_pages(path):
     try:
-        if os.path.exists(path):
-            os.remove(path)
-    except OSError:
-        pass
+        with pikepdf.open(path) as pdf:
+            return len(pdf.pages)
+    except pikepdf.PdfError:
+        return None
 
 
-def compress_pdf(src, dst, level, gs_exe, timeout=300, cancel_event=None):
+def compress_pdf(src, dst, level, gs_exe, timeout=300, cancel_event=None, password=None):
+    """壓縮成 dst。需要開啟密碼而沒給或給錯時拋 PasswordIncorrectError，不會執行 Ghostscript。
+
+    Ghostscript 讀不到內容時仍可能回傳 0 並輸出空白頁，所以完成後會比對頁數，不一致就判定失敗。
+    """
     result = {
         "ok": False,
         "cancelled": False,
@@ -52,64 +64,51 @@ def compress_pdf(src, dst, level, gs_exe, timeout=300, cancel_event=None):
         raise FileNotFoundError(f"找不到 Ghostscript 執行檔：{gs_exe}")
     if not os.path.isfile(src):
         raise FileNotFoundError(f"找不到來源檔案：{src}")
+    ensure_distinct(src, dst)
+    args = build_gs_args(gs_exe, src, dst + ".part", level, password)
+    # pikepdf 打不開（損壞）時仍交給 Ghostscript 試試，只是無法比對頁數。
+    pages = count_pages(src, password)
     before = os.path.getsize(src)
     result["before"] = before
     part = dst + ".part"
-    _remove(part)
-    args = build_gs_args(gs_exe, src, part, level)
+    remove_quietly(part)
     try:
-        proc = subprocess.Popen(
-            args,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            creationflags=_CREATE_NO_WINDOW,
-        )
+        returncode, _, stderr = run_process(args, timeout, cancel_event)
     except OSError as exc:
         result["message"] = f"無法啟動 Ghostscript：{exc}"
         return result
+    except ProcessCancelled:
+        remove_quietly(part)
+        result["cancelled"] = True
+        result["message"] = "已取消"
+        return result
+    except ProcessTimeout:
+        remove_quietly(part)
+        result["timeout"] = True
+        result["message"] = f"壓縮逾時（{timeout} 秒）"
+        return result
 
-    start = time.monotonic()
-    stderr = b""
-    try:
-        while True:
-            try:
-                _, stderr = proc.communicate(timeout=0.25)
-                break
-            except subprocess.TimeoutExpired:
-                pass
-            if cancel_event is not None and cancel_event.is_set():
-                proc.kill()
-                proc.communicate()
-                _remove(part)
-                result["cancelled"] = True
-                result["message"] = "已取消"
-                return result
-            if time.monotonic() - start > timeout:
-                proc.kill()
-                proc.communicate()
-                _remove(part)
-                result["timeout"] = True
-                result["message"] = f"壓縮逾時（{timeout} 秒）"
-                return result
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-
-    if proc.returncode != 0:
+    if returncode != 0:
         detail = stderr.decode("utf-8", errors="replace").strip().splitlines()
-        tail = detail[-1][:300] if detail else f"結束碼 {proc.returncode}"
-        _remove(part)
+        tail = detail[-1][:300] if detail else f"結束碼 {returncode}"
+        remove_quietly(part)
         result["message"] = f"Ghostscript 失敗：{tail}"
         return result
     if not os.path.isfile(part):
         result["message"] = "Ghostscript 未產生輸出檔"
         return result
 
+    out_pages = _output_pages(part)
+    if out_pages is None or out_pages == 0 or (pages is not None and out_pages != pages):
+        remove_quietly(part)
+        found = "無法開啟" if out_pages is None else f"{out_pages} 頁"
+        result["message"] = f"壓縮結果頁數不符（原檔 {pages if pages is not None else '?'} 頁，輸出 {found}），未產生輸出檔"
+        return result
+
     after = os.path.getsize(part)
     result["after"] = after
     if after >= before:
-        _remove(part)
+        remove_quietly(part)
         result["bigger"] = True
         result["message"] = "壓縮後沒有變小，已保留原檔"
         return result

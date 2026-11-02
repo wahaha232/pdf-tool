@@ -12,6 +12,9 @@ from .pdfops import PasswordIncorrectError, PdfToolError, inspect_pdf, unlock_pd
 from .repair import repair_pdf
 
 
+_ACTION_LABELS = {"compress": "壓縮", "unlock": "解除限制", "repair": "修復", "ocr": "OCR"}
+
+
 class BatchRunner:
     def __init__(self, config, cancel_event, emit, output_dir=None):
         self.config = config
@@ -29,14 +32,11 @@ class BatchRunner:
             if self.cancel.is_set():
                 summary["cancelled"] += total - done
                 break
-            if action == "compress":
-                row = self._compress_one(path, level)
-            elif action == "repair":
-                row = self._repair_one(path, password_provider)
-            elif action == "ocr":
-                row = self._ocr_one(path, password_provider, options or {}, done, total)
-            else:
-                row = self._unlock_one(path, password_provider)
+            try:
+                row = self._one(action, path, level, password_provider, options or {}, done, total)
+            except Exception as exc:  # 任何未預期的錯誤只讓這個檔案失敗，繼續處理下一個
+                row = self._row(path, _ACTION_LABELS.get(action, action), status="失敗",
+                                message=f"未預期的錯誤：{type(exc).__name__}: {exc}")
             done += 1
             if row["ok"]:
                 summary["ok"] += 1
@@ -48,6 +48,15 @@ class BatchRunner:
             self.emit(("progress", done, total))
         self.emit(("progress", done if done else 0, total))
         return summary
+
+    def _one(self, action, path, level, password_provider, options, done, total):
+        if action == "compress":
+            return self._compress_one(path, level, password_provider)
+        if action == "repair":
+            return self._repair_one(path, password_provider)
+        if action == "ocr":
+            return self._ocr_one(path, password_provider, options, done, total)
+        return self._unlock_one(path, password_provider)
 
     def _row(self, path, action, **kw):
         row = {
@@ -67,21 +76,22 @@ class BatchRunner:
         row.update(kw)
         return row
 
-    def _compress_one(self, path, level):
+    def _compress_one(self, path, level, password_provider=None):
         started = time.monotonic()
         try:
             before = os.path.getsize(path)
             dst = build_output_path(path, "compressed", self.output_dir)
-            result = compress_pdf(
-                path,
-                dst,
-                level,
-                self.config["ghostscript_path"],
-                timeout=self.config.get("timeout_seconds", 300),
-                cancel_event=self.cancel,
+            result, failed = self._with_password(
+                path, "壓縮",
+                lambda pw: compress_pdf(path, dst, level, self.config["ghostscript_path"],
+                                        timeout=self.config.get("timeout_seconds", 300),
+                                        cancel_event=self.cancel, password=pw),
+                password_provider,
             )
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, PdfToolError) as exc:
             return self._row(path, "壓縮", status="失敗", message=str(exc))
+        if failed:
+            return failed
 
         row = self._row(
             path,
@@ -170,7 +180,10 @@ class BatchRunner:
         try:
             return work(None), None
         except PasswordIncorrectError:
-            password = password_provider(path) if password_provider else None
+            try:
+                password = password_provider(path) if password_provider else None
+            except Exception as exc:
+                return None, self._row(path, action, status="失敗", message=f"無法詢問開啟密碼：{exc}")
             if not password:
                 return None, self._row(path, action, cancelled=True, status="已取消", message="未提供開啟密碼")
             try:
