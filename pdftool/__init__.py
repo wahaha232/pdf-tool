@@ -1,6 +1,6 @@
 """PDF 工具：壓縮、解除限制、修復、OCR、合併、拆分與頁面整理。"""
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 from .compress import build_gs_args, compress_pdf
 from .config import LEVEL_LABELS, LEVELS, load_config, normalize_level
