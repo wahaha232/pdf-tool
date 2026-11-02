@@ -140,7 +140,9 @@ def _load_ocr(config, raw, ocr_finder):
     config["tesseract_path"] = exe or ""
     config["tessdata_dir"] = tessdata or ""
     config["ocr_languages"] = ocr.available_languages(tessdata)
-    config["ocr_available"] = bool(exe and config["ocr_languages"])
+    # 至少要有介面上能選的一種語言，而且有 pdf.ttf（Tesseract 輸出 PDF 必需），才算可以用。
+    config["ocr_available"] = bool(exe and ocr.has_pdf_font(tessdata)
+                                   and set(config["ocr_languages"]) & set(ocr.DEFAULT_LANGS))
     config["tesseract_bundled"] = bool(
         exe and os.path.normcase(os.path.dirname(exe)) == os.path.normcase(ocr.bundled_tesseract_dir())
     )

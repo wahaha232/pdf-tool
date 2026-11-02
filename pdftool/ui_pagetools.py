@@ -7,6 +7,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from .pageops import extract_pages, remove_pages, split_pdf
 from .paths import build_output_path
 from .pdfops import PasswordIncorrectError, PdfToolError, inspect_pdf
+from .ui_async import BackgroundTask
 
 
 class PageToolsTab:
@@ -26,6 +27,7 @@ class PageToolsTab:
         self.out_var = tk.StringVar(value="（與原檔相同的資料夾）")
         self.result_var = tk.StringVar(value="")
         self._last_output_dir = None
+        self._task = BackgroundTask(self.frame)
         self._build(dnd_files)
         self._sync_state()
 
@@ -99,7 +101,7 @@ class PageToolsTab:
         self.every_entry.configure(state="normal" if splitting and self.split_mode.get() == "every" else "disabled")
         needs_pages = not splitting or self.split_mode.get() == "ranges"
         self.pages_entry.configure(state="normal" if needs_pages else "disabled")
-        self.run_button.configure(state="normal" if self.path else "disabled")
+        self.run_button.configure(state="normal" if self.path and not self._task.busy else "disabled")
 
     def _choose_file(self):
         path = filedialog.askopenfilename(parent=self.frame, title="選擇 PDF",
@@ -114,6 +116,8 @@ class PageToolsTab:
                 return
 
     def set_file(self, path):
+        if self._task.busy:
+            return
         path = os.path.normpath(path)
         try:
             info = inspect_pdf(path)
@@ -158,36 +162,52 @@ class PageToolsTab:
         if not os.path.isdir(out_dir):
             messagebox.showerror("輸出資料夾", "輸出資料夾不存在，請重新選擇。", parent=self.frame)
             return
+        if self._task.busy:
+            return
         op = self.op_var.get()
-        self.frame.configure(cursor="watch")
-        self.frame.update_idletasks()
-        try:
+        # 介面上的值在主執行緒讀好，背景執行緒只做檔案處理。
+        path, password, pages = self.path, self.password, self.pages_var.get()
+        every = None
+        if op == "split" and self.split_mode.get() == "every":
+            try:
+                every = int(self.every_var.get())
+            except ValueError:
+                messagebox.showerror("無法執行", "每份頁數必須是整數", parent=self.frame)
+                return
+
+        def work():
             if op == "split":
-                if self.split_mode.get() == "every":
-                    try:
-                        every = int(self.every_var.get())
-                    except ValueError:
-                        raise ValueError("每份頁數必須是整數")
-                    outputs = split_pdf(self.path, out_dir, every=every, password=self.password)
+                if every is not None:
+                    outputs = split_pdf(path, out_dir, every=every, password=password)
                 else:
-                    outputs = split_pdf(self.path, out_dir, ranges=self.pages_var.get(), password=self.password)
+                    outputs = split_pdf(path, out_dir, ranges=pages, password=password)
                 names = "、".join(os.path.basename(p) for p in outputs[:5])
                 more = f" 等 {len(outputs)} 個檔案" if len(outputs) > 5 else ""
-                self.result_var.set(f"拆分完成：{names}{more}")
-            elif op == "remove":
-                dst = build_output_path(self.path, "removed", out_dir)
-                result = remove_pages(self.path, dst, self.pages_var.get(), password=self.password)
-                self.result_var.set(f"已移除 {result['removed']} 頁，剩 {result['remaining']} 頁：{os.path.basename(dst)}")
-            else:
-                dst = build_output_path(self.path, "extracted", out_dir)
-                result = extract_pages(self.path, dst, self.pages_var.get(), password=self.password)
-                self.result_var.set(f"已提取 {result['extracted']} 頁：{os.path.basename(dst)}")
-            self._last_output_dir = out_dir
-            self.open_button.configure(state="normal")
-        except (ValueError, OSError, PdfToolError, PasswordIncorrectError) as exc:
-            messagebox.showerror("無法執行", str(exc), parent=self.frame)
-        finally:
-            self.frame.configure(cursor="")
+                return f"拆分完成：{names}{more}"
+            if op == "remove":
+                dst = build_output_path(path, "removed", out_dir)
+                result = remove_pages(path, dst, pages, password=password)
+                return f"已移除 {result['removed']} 頁，剩 {result['remaining']} 頁：{os.path.basename(dst)}"
+            dst = build_output_path(path, "extracted", out_dir)
+            result = extract_pages(path, dst, pages, password=password)
+            return f"已提取 {result['extracted']} 頁：{os.path.basename(dst)}"
+
+        self.result_var.set("處理中…")
+        self._task.start(work, on_done=lambda text: self._run_done(text, out_dir), on_error=self._run_failed)
+        self._sync_state()
+
+    def _run_done(self, text, out_dir):
+        self.result_var.set(text)
+        self._last_output_dir = out_dir
+        self.open_button.configure(state="normal")
+        self._sync_state()
+
+    def _run_failed(self, exc):
+        known = (ValueError, OSError, PdfToolError, PasswordIncorrectError)
+        text = str(exc) if isinstance(exc, known) else f"{type(exc).__name__}: {exc}"
+        self.result_var.set(f"無法執行：{text}")
+        self._sync_state()
+        messagebox.showerror("無法執行", text, parent=self.frame)
 
     def _open_output(self):
         if self._last_output_dir and os.path.isdir(self._last_output_dir):

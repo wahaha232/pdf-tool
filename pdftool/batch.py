@@ -6,9 +6,9 @@ import time
 from ._local.duration import format_duration
 from .compress import compress_pdf
 from .format import format_change_ratio, format_size
-from .ocr import OcrCancelled, ocr_pdf
+from .ocr import ocr_pdf
 from .paths import build_output_path
-from .pdfops import PasswordIncorrectError, PdfToolError, inspect_pdf, unlock_pdf
+from .pdfops import OperationCancelled, PasswordIncorrectError, PdfToolError, inspect_pdf, unlock_pdf
 from .repair import repair_pdf
 
 
@@ -24,9 +24,12 @@ class BatchRunner:
         self.output_dir = output_dir
 
     def run(self, action, files, level=None, password_provider=None, options=None):
-        """action：compress、unlock、repair、ocr。options 目前只有 OCR 用：langs、skip_text。"""
+        """action：compress、unlock、repair、ocr。options 目前只有 OCR 用：langs、skip_text。
+
+        summary 的 unchanged 是「不需要產生輸出檔」的檔案（壓縮後沒有變小、每一頁都已有文字），不算失敗。
+        """
         total = len(files)
-        summary = {"total": total, "ok": 0, "failed": 0, "cancelled": 0}
+        summary = {"total": total, "ok": 0, "failed": 0, "cancelled": 0, "unchanged": 0}
         done = 0
         for path in files:
             if self.cancel.is_set():
@@ -40,6 +43,8 @@ class BatchRunner:
             done += 1
             if row["ok"]:
                 summary["ok"] += 1
+            elif row.get("unchanged"):
+                summary["unchanged"] += 1
             elif row["cancelled"]:
                 summary["cancelled"] += 1
             else:
@@ -69,6 +74,7 @@ class BatchRunner:
             "status": "",
             "ok": False,
             "cancelled": False,
+            "unchanged": False,
             "output": None,
             "message": "",
             "duration": "",
@@ -107,6 +113,7 @@ class BatchRunner:
             row["status"] = "成功"
             row["change"] = format_change_ratio(before, result["after"])
         elif result["bigger"]:
+            row["unchanged"] = True
             row["status"] = "未變小，保留原檔"
             row["change"] = format_change_ratio(before, result["after"])
         elif result["cancelled"]:
@@ -199,9 +206,11 @@ class BatchRunner:
             result, failed = self._with_password(
                 path, "修復",
                 lambda pw: repair_pdf(path, dst, gs_exe=self.config.get("ghostscript_path"), password=pw,
-                                      timeout=self.config.get("timeout_seconds", 300)),
+                                      timeout=self.config.get("timeout_seconds", 300), cancel_event=self.cancel),
                 password_provider,
             )
+        except OperationCancelled:
+            return self._row(path, "修復", cancelled=True, status="已取消", message="未產生輸出檔")
         except (OSError, PdfToolError, ValueError) as exc:
             return self._row(path, "修復", status="失敗", message=str(exc))
         if failed:
@@ -235,16 +244,18 @@ class BatchRunner:
                                    password=pw, cancel_event=self.cancel, progress=progress),
                 password_provider,
             )
-        except OcrCancelled:
+        except OperationCancelled:
             return self._row(path, "OCR", cancelled=True, status="已取消", message="未產生輸出檔")
         except (OSError, PdfToolError, ValueError) as exc:
             return self._row(path, "OCR", status="失敗", message=str(exc))
         if failed:
             return failed
-        if result["ocr_pages"]:
-            status = f"已加上文字層（{result['ocr_pages']} 頁）"
-        else:
-            status = "每一頁都已有文字，未做 OCR"
+        if not result.get("output"):
+            return self._row(
+                path, "OCR", before=format_size(before), status="每一頁都已有文字，未產生輸出檔", unchanged=True,
+                duration=format_duration(time.monotonic() - started),
+            )
+        status = f"已加上文字層（{result['ocr_pages']} 頁）"
         message = f"略過 {result['skipped_pages']} 頁已有文字" if result["skipped_pages"] else ""
         return self._row(
             path, "OCR", before=format_size(before), after=format_size(os.path.getsize(dst)),

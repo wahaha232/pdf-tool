@@ -5,8 +5,12 @@ import re
 
 from ._local.fname import sanitize_output_name
 
-# 本程式產生的輸出檔（xxx_compressed.pdf、xxx_unlocked(2).pdf、xxx_ocr.pdf…），加入資料夾時略過，避免重複處理。
-_OUTPUT_NAME = re.compile(r"_(compressed|unlocked|repaired|ocr|removed|extracted)(\(\d+\))?\.pdf$", re.IGNORECASE)
+# 本程式產生的輸出檔（xxx_compressed.pdf、xxx_unlocked(2).pdf、xxx_ocr.pdf、拆分的 xxx_p1-3,5.pdf、
+# 合併的 xxx_合併.pdf、頁面整理的 xxx_整理.pdf…），加入資料夾時略過，避免重複處理。
+_OUTPUT_NAME = re.compile(
+    r"_(compressed|unlocked|repaired|ocr|removed|extracted|合併|整理|p\d+(-\d+)?(,\d+(-\d+)?)*)(\(\d+\))?\.pdf$",
+    re.IGNORECASE,
+)
 
 
 def build_output_path(src, suffix, out_dir=None):

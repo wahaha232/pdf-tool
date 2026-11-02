@@ -28,6 +28,7 @@ class Organizer:
         self.pages = []
         self.passwords = {}  # 來源檔案 → 開啟密碼（需要時才有）
         self._undo = []
+        self._saved = []     # 開啟或最後一次存檔時的清單；和目前不同就是「尚未儲存」
 
     # ---- 讀入 ---------------------------------------------------------------
     def page_count_of(self, path, password_provider=None):
@@ -55,12 +56,25 @@ class Organizer:
         return count
 
     def open_file(self, path, password_provider=None):
-        """清空後開啟一份 PDF。"""
+        """清空後開啟一份 PDF；之前記住的密碼一併清掉（開啟失敗時保留原本的狀態）。"""
         path = os.path.abspath(path)
-        count = self.page_count_of(path, password_provider)
+        previous, self.passwords = self.passwords, {}
+        try:
+            count = self.page_count_of(path, password_provider)
+        except Exception:
+            self.passwords = previous
+            raise
         self.pages = [PageRef(path, i) for i in range(count)]
+        self._saved = list(self.pages)
         self._undo.clear()
         return count
+
+    @property
+    def dirty(self):
+        return self.pages != self._saved
+
+    def mark_saved(self, pages=None):
+        self._saved = list(self.pages if pages is None else pages)
 
     # ---- 編輯 ---------------------------------------------------------------
     def rotate(self, positions, degrees):
@@ -122,18 +136,25 @@ class Organizer:
         return sorted({pos for pos in positions if 0 <= pos < len(self.pages)})
 
     # ---- 輸出 ---------------------------------------------------------------
-    def save(self, dst):
-        if not self.pages:
+    def save(self, dst, pages=None, passwords=None):
+        """組出 PDF 存成 dst。pages／passwords 可以傳入快照，讓背景執行緒存檔時不受介面修改影響；
+        沒有傳入 pages 時，存檔成功後就記錄為已儲存的狀態（傳入時由呼叫端呼叫 mark_saved）。"""
+        snapshot = list(self.pages if pages is None else pages)
+        passwords = dict(self.passwords if passwords is None else passwords)
+        if not snapshot:
             raise ValueError("沒有任何頁面可以儲存")
-        for source in {page.source for page in self.pages}:
+        for source in {page.source for page in snapshot}:
             ensure_distinct(source, dst)
         opened = {}
         try:
-            for page in self.pages:
+            for page in snapshot:
                 if page.source not in opened:
-                    opened[page.source] = open_pdf(page.source, self.passwords.get(page.source))
-            items = [(opened[p.source].pages[p.index], p.rotation) for p in self.pages]
-            return _new_from(items, dst)
+                    opened[page.source] = open_pdf(page.source, passwords.get(page.source))
+            items = [(opened[p.source].pages[p.index], p.rotation) for p in snapshot]
+            result = _new_from(items, dst)
         finally:
             for pdf in opened.values():
                 pdf.close()
+        if pages is None:
+            self.mark_saved(snapshot)
+        return result

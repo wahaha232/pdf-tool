@@ -7,16 +7,15 @@
 import glob
 import os
 import shutil
-import subprocess
 import tempfile
 
 import pikepdf
 import pypdfium2 as pdfium
 
 from .pageops import open_pdf, save_pdf
-from .pdfops import PasswordIncorrectError, PdfToolError, ensure_distinct
+from .pdfops import OperationCancelled, PasswordIncorrectError, PdfToolError, ensure_distinct
+from .proc import ProcessCancelled, ProcessTimeout, run_process
 
-_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 EXE_NAME = "tesseract.exe"
 DEFAULT_LANGS = ("chi_tra", "chi_sim", "eng")
 LANG_LABELS = {"chi_tra": "繁體中文", "chi_sim": "簡體中文", "eng": "英文"}
@@ -65,17 +64,26 @@ def find_tesseract(bundled=bundled_tesseract_dir, which=shutil.which, registry=_
 
 
 def find_tessdata(tesseract_exe):
-    """語言檔資料夾：程式內建、專案的 tessdata\\（開發用）、Tesseract 安裝目錄，取第一個有語言檔的。"""
+    """語言檔資料夾：程式內建、專案的 tessdata\\（開發用）、Tesseract 安裝目錄。
+
+    優先取第一個有語言檔、也有 pdf.ttf（輸出 PDF 必需）的；都沒有 pdf.ttf 時取第一個有語言檔的。
+    """
     candidates = [
         os.path.join(bundled_tesseract_dir(), "tessdata"),
         os.path.join(_app_dir(), "tessdata"),
     ]
     if tesseract_exe:
         candidates.append(os.path.join(os.path.dirname(tesseract_exe), "tessdata"))
-    for directory in candidates:
-        if available_languages(directory):
+    with_languages = [d for d in candidates if available_languages(d)]
+    for directory in with_languages:
+        if has_pdf_font(directory):
             return directory
-    return None
+    return with_languages[0] if with_languages else None
+
+
+def has_pdf_font(tessdata_dir):
+    """Tesseract 輸出 PDF 需要 tessdata 裡的 pdf.ttf。"""
+    return bool(tessdata_dir) and os.path.isfile(os.path.join(tessdata_dir, "pdf.ttf"))
 
 
 def available_languages(tessdata_dir):
@@ -102,7 +110,7 @@ def page_has_text(pdfium_page):
         textpage.close()
 
 
-def _run_tesseract(tesseract_exe, tessdata_dir, image_path, out_base, langs, dpi, timeout):
+def _run_tesseract(tesseract_exe, tessdata_dir, image_path, out_base, langs, dpi, timeout, cancel_event=None):
     args = [
         tesseract_exe, image_path, out_base,
         "--tessdata-dir", tessdata_dir,
@@ -114,14 +122,17 @@ def _run_tesseract(tesseract_exe, tessdata_dir, image_path, out_base, langs, dpi
         "-c", "textonly_pdf=1",
     ]
     try:
-        completed = subprocess.run(args, capture_output=True, timeout=timeout,
-                                   creationflags=_CREATE_NO_WINDOW)
-    except subprocess.TimeoutExpired as exc:
+        returncode, _, stderr = run_process(args, timeout, cancel_event)
+    except ProcessCancelled as exc:
+        raise OcrCancelled("已取消") from exc
+    except ProcessTimeout as exc:
         raise PdfToolError(f"OCR 逾時（單頁 {timeout} 秒）") from exc
+    except OSError as exc:
+        raise PdfToolError(f"無法啟動 Tesseract：{exc}") from exc
     pdf_path = out_base + ".pdf"
-    if completed.returncode != 0 or not os.path.isfile(pdf_path):
-        detail = completed.stderr.decode("utf-8", errors="replace").strip().splitlines()
-        raise PdfToolError("Tesseract 執行失敗：" + (detail[-1] if detail else f"結束碼 {completed.returncode}"))
+    if returncode != 0 or not os.path.isfile(pdf_path):
+        detail = stderr.decode("utf-8", errors="replace").strip().splitlines()
+        raise PdfToolError("Tesseract 執行失敗：" + (detail[-1] if detail else f"結束碼 {returncode}"))
     return pdf_path
 
 
@@ -131,7 +142,8 @@ def ocr_pdf(src, dst, tesseract_exe, tessdata_dir, langs=DEFAULT_LANGS, dpi=300,
 
     skip_text=True 時，已經有文字的頁面（例如由 Word 轉出的頁面）不做 OCR。
     progress(已處理頁數, 總頁數) 每處理一頁呼叫一次。取消時拋出 OcrCancelled，不留下輸出檔。
-    回傳 {"pages": 總頁數, "ocr_pages": 做了 OCR 的頁數, "skipped_pages": 略過的頁數}。
+    回傳 {"pages": 總頁數, "ocr_pages": 做了 OCR 的頁數, "skipped_pages": 略過的頁數, "output": 輸出檔}；
+    每一頁都略過（都已有文字）時不產生輸出檔，output 是 None。
     """
     ensure_distinct(src, dst)
     if not tesseract_exe or not os.path.isfile(tesseract_exe):
@@ -164,7 +176,7 @@ def ocr_pdf(src, dst, tesseract_exe, tessdata_dir, langs=DEFAULT_LANGS, dpi=300,
                             image.save(image_path, dpi=(dpi, dpi))
                             text_pdf_path = _run_tesseract(tesseract_exe, tessdata_dir, image_path,
                                                            os.path.join(tmp, f"t{index}"), langs, dpi,
-                                                           page_timeout)
+                                                           page_timeout, cancel_event)
                             with pikepdf.open(text_pdf_path) as text_pdf:
                                 page = pdf.pages[index]
                                 page.add_overlay(text_pdf.pages[0], pikepdf.Rectangle(page.cropbox))
@@ -175,19 +187,20 @@ def ocr_pdf(src, dst, tesseract_exe, tessdata_dir, langs=DEFAULT_LANGS, dpi=300,
                         progress(index + 1, total)
                 if cancel_event is not None and cancel_event.is_set():
                     raise OcrCancelled()
-                save_pdf(pdf, dst)
+                if done:
+                    save_pdf(pdf, dst)
         finally:
             doc.close()
     finally:
         pdf.close()
-    return {"pages": total, "ocr_pages": done, "skipped_pages": skipped}
+    return {"pages": total, "ocr_pages": done, "skipped_pages": skipped, "output": dst if done else None}
 
 
-class OcrCancelled(PdfToolError):
+class OcrCancelled(OperationCancelled):
     pass
 
 
 __all__ = [
     "DEFAULT_LANGS", "LANG_LABELS", "OcrCancelled", "PasswordIncorrectError", "available_languages",
-    "find_tessdata", "find_tesseract", "ocr_pdf",
+    "find_tessdata", "find_tesseract", "has_pdf_font", "ocr_pdf",
 ]

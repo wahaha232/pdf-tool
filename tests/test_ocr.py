@@ -90,7 +90,7 @@ class OcrTests(unittest.TestCase):
 
     def test_text_layer_added_and_rotated_page_aligned(self):
         result = ocr_pdf(self.src, self.dst, TESSERACT, TESSDATA, langs=("chi_tra", "eng"))
-        self.assertEqual(result, {"pages": 2, "ocr_pages": 2, "skipped_pages": 0})
+        self.assertEqual(result, {"pages": 2, "ocr_pages": 2, "skipped_pages": 0, "output": self.dst})
         (text0, box0), (text1, box1) = page_texts(self.dst)
         for text in (text0, text1):
             self.assertIn("Hello OCR 2026", text)

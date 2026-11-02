@@ -18,6 +18,7 @@ from .pdfops import PasswordIncorrectError, PdfToolError
 from .settings import load_settings, resolve_theme, save_settings
 from .signature import has_digital_signature
 from .tray import TrayIcon
+from .ui_async import BackgroundTask
 from .ui_organizer import OrganizerTab
 from .ui_pagetools import PageToolsTab
 from .ui_settings import SettingsTab
@@ -31,6 +32,18 @@ try:
     DND_AVAILABLE = True
 except Exception:
     DND_AVAILABLE = False
+
+
+_UNCHANGED_LABELS = {"compress": "未變小", "ocr": "已有文字"}
+
+
+def summary_text(summary, action=None):
+    """批次完成時狀態列的文字；「未變小」「已有文字」另外計數，不算失敗。"""
+    parts = [f"成功 {summary.get('ok', 0)}"]
+    if summary.get("unchanged"):
+        parts.append(f"{_UNCHANGED_LABELS.get(action, '未產生輸出')} {summary['unchanged']}")
+    parts += [f"失敗 {summary.get('failed', 0)}", f"取消 {summary.get('cancelled', 0)}"]
+    return "完成：" + "、".join(parts)
 
 
 def create_root():
@@ -50,6 +63,8 @@ class PdfToolApp:
         self._cancel = threading.Event()
         self._worker = None
         self._busy = False
+        self._action = None
+        self._task = BackgroundTask(root)
         self._tray_hint_shown = False
         self.level_var = tk.StringVar(value=config.get("default_level", "recommended"))
         self.status_var = tk.StringVar(value="")
@@ -99,6 +114,11 @@ class PdfToolApp:
             self._tray_hint_shown = True
             self.root.after(600, lambda: self.tray.notify(
                 "PDF 工具仍在執行。按一下圖示即可開啟，在圖示上按右鍵可以結束。"))
+
+    def _ensure_visible(self):
+        """要跳出對話框前，先把縮在通知區域（或最小化）的視窗叫回來，否則對話框會看不到。"""
+        if self.root.state() in ("withdrawn", "iconic"):
+            self._show_from_tray()
 
     def _show_from_tray(self):
         self.tray.hide()
@@ -394,7 +414,8 @@ class PdfToolApp:
             added += 1
         message = f"已加入 {added} 個檔案"
         if skipped:
-            message += f"；略過 {skipped} 個本程式產生的輸出檔（_compressed／_unlocked）"
+            message += (f"；略過 {skipped} 個本程式產生的輸出檔"
+                        "（_compressed／_unlocked／_repaired／_ocr／_removed／_extracted／_p1-3／_合併／_整理）")
         if added or skipped:
             self.status_var.set(message)
 
@@ -427,7 +448,8 @@ class PdfToolApp:
             names += f"\n…另有 {len(signed) - 10} 個"
         return messagebox.askyesno(
             "數位簽章提醒",
-            f"下列檔案含數位簽章（/ByteRange），處理後簽章會失效：\n{names}\n\n是否繼續？",
+            f"下列檔案偵測到數位簽章（/ByteRange），處理後簽章會失效：\n{names}\n\n"
+            "（本程式只偵測是否有簽章，不驗證簽章是否有效。）是否繼續？",
             parent=self.root,
         )
 
@@ -461,6 +483,8 @@ class PdfToolApp:
         if not files:
             messagebox.showinfo("沒有檔案", "請先加入 PDF 檔案。", parent=self.root)
             return
+        if not self._confirm_signature(files):
+            return
         self._start("repair", files, None)
 
     def _start_ocr(self):
@@ -486,6 +510,8 @@ class PdfToolApp:
         if len(files) < 2:
             messagebox.showinfo("合併", "請在清單加入至少 2 個 PDF；合併順序就是清單順序。", parent=self.root)
             return
+        if not self._confirm_signature(files):
+            return
         output_dir = self._target_output_dir()
         if output_dir is False:
             return
@@ -501,16 +527,32 @@ class PdfToolApp:
         if os.path.normcase(os.path.abspath(dst)) in {os.path.normcase(os.path.abspath(f)) for f in files}:
             messagebox.showerror("合併", "不能覆蓋要合併的來源檔案，請換一個檔名。", parent=self.root)
             return
-        self.root.configure(cursor="watch")
-        self.root.update_idletasks()
-        try:
-            merge_pdfs(files, dst, password_provider=lambda path: simpledialog.askstring(
-                "需要開啟密碼", f"{os.path.basename(path)} 設有開啟密碼，請輸入：", show="*", parent=self.root))
-        except (ValueError, OSError, PdfToolError, PasswordIncorrectError) as exc:
-            messagebox.showerror("合併失敗", str(exc), parent=self.root)
+        if self._busy:
             return
-        finally:
-            self.root.configure(cursor="")
+        # 合併在背景執行緒進行；密碼對話框經 call_in_main 回到主執行緒。
+        self._busy = True
+        for button in self._action_buttons:
+            button.configure(state="disabled")
+        self.status_var.set(f"合併中（{len(files)} 個檔案）…")
+
+        def ask(path):
+            return self._task.call_in_main(lambda: simpledialog.askstring(
+                "需要開啟密碼", f"{os.path.basename(path)} 設有開啟密碼，請輸入：", show="*", parent=self.root))
+
+        self._task.start(lambda: merge_pdfs(files, dst, password_provider=ask),
+                         on_done=lambda _: self._merge_done(files, dst), on_error=self._merge_failed)
+
+    def _merge_failed(self, exc):
+        self._busy = False
+        self._enable_actions()
+        known = (ValueError, OSError, PdfToolError, PasswordIncorrectError)
+        text = str(exc) if isinstance(exc, known) else f"{type(exc).__name__}: {exc}"
+        self.status_var.set(f"合併失敗：{text}")
+        messagebox.showerror("合併失敗", text, parent=self.root)
+
+    def _merge_done(self, files, dst):
+        self._busy = False
+        self._enable_actions()
         size = os.path.getsize(dst)
         self.tree.insert("", "end", tags=("ok",), values=(
             os.path.basename(dst), "合併", f"{len(files)} 個檔案", format_size(size), "", "",
@@ -524,6 +566,7 @@ class PdfToolApp:
         if output_dir is False:
             return
         self._busy = True
+        self._action = action
         self._cancel.clear()
         for button in self._action_buttons:
             button.configure(state="disabled")
@@ -542,12 +585,15 @@ class PdfToolApp:
                 action, files, level=level, password_provider=self._ask_password, options=options
             )
         except Exception as exc:
-            self._queue.put(("error", f"處理失敗：{exc}"))
+            error = f"處理失敗：{type(exc).__name__}: {exc}"
+            self._queue.put(("error", error))
             summary = {
                 "total": len(files),
                 "ok": 0,
                 "failed": len(files),
                 "cancelled": 0,
+                "unchanged": 0,
+                "error": error,  # 完成時一併顯示，不要被「完成：…」蓋掉
             }
         self._queue.put(("done", summary))
 
@@ -604,6 +650,7 @@ class PdfToolApp:
             self.status_var.set(f"處理中（{done}/{total}）…")
         elif kind == "password":
             path, holder, event = message[1], message[2], message[3]
+            self._ensure_visible()
             password = simpledialog.askstring(
                 "需要開啟密碼",
                 f"{os.path.basename(path)} 設有開啟密碼，請輸入：",
@@ -623,7 +670,9 @@ class PdfToolApp:
             self._busy = False
             self.cancel_button.configure(state="disabled")
             self._enable_actions()
-            text = "完成：成功 {ok}、失敗 {failed}、取消 {cancelled}".format(**summary)
+            text = summary_text(summary, self._action)
+            if summary.get("error"):
+                text = f"{summary['error']}｜{text}"
             self.status_var.set(text)
             if self.tray.visible and self.settings["notify_when_done"]:
                 self.tray.notify(text)

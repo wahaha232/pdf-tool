@@ -8,6 +8,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .organizer import Organizer
 from .pdfops import PasswordIncorrectError, PdfToolError
+from .ui_async import BackgroundTask
 
 THUMB = 150           # 縮圖長邊（96 DPI 下的像素，實際會乘上螢幕縮放倍率）
 CELL_W, CELL_H = 176, 206
@@ -21,9 +22,10 @@ class OrganizerTab:
         self.org = Organizer()
         self.selected = set()
         self.anchor = None
-        self.dirty = False
         self._images = {}       # (source, index, rotation) → PhotoImage
         self._pending = set()
+        self._failed = set()    # 畫不出來的縮圖（例如檔案已被刪除），不再重試
+        self._task = BackgroundTask(self.frame)
         self._requests = queue.Queue()
         self._results = queue.Queue()
         self._drag = None
@@ -37,6 +39,11 @@ class OrganizerTab:
         self._build(dnd_files)
         threading.Thread(target=self._render_worker, daemon=True).start()
         self.frame.after(80, self._collect_thumbnails)
+
+    @property
+    def dirty(self):
+        """和開啟或最後一次存檔時的頁面清單不同，才算尚未儲存（復原到原狀就不算）。"""
+        return self.org.dirty
 
     # ---- 介面 ---------------------------------------------------------------
     def _build(self, dnd_files):
@@ -116,6 +123,9 @@ class OrganizerTab:
             cx = x + (self.cell_w - 16) // 2
             if image is not None:
                 c.create_image(cx, y + self.thumb // 2 + 4, image=image)
+            elif key in self._failed:
+                c.create_rectangle(cx - 50, y + 10, cx + 50, y + self.thumb, fill=self.palette["card_bg"], outline=self.palette["card_border"])
+                c.create_text(cx, y + self.thumb // 2, text="無法顯示", fill=self.palette["muted"])
             else:
                 c.create_rectangle(cx - 50, y + 10, cx + 50, y + self.thumb, fill=self.palette["card_bg"], outline=self.palette["card_border"])
                 c.create_text(cx, y + self.thumb // 2, text="載入中…", fill=self.palette["muted"])
@@ -139,7 +149,7 @@ class OrganizerTab:
     # ---- 縮圖（背景執行緒；pdfium 只在這條執行緒使用） -------------------------
     def _request(self, page):
         key = (page.source, page.index, page.rotation)
-        if key not in self._pending:
+        if key not in self._pending and key not in self._failed:
             self._pending.add(key)
             self._requests.put((key, self.org.passwords.get(page.source)))
 
@@ -165,7 +175,9 @@ class OrganizerTab:
                 self._pending.discard(key)
                 if image is not None:
                     self._images[key] = ImageTk.PhotoImage(image)
-                    changed = True
+                else:
+                    self._failed.add(key)
+                changed = True
         except queue.Empty:
             pass
         if changed and self._drag is None:
@@ -189,6 +201,8 @@ class OrganizerTab:
         return max(0, min(len(self.org.pages), row * cols + col))
 
     def _on_press(self, event):
+        if self._task.busy:
+            return
         self.canvas.focus_set()
         pos = self._position_at(event)
         ctrl, shift = event.state & 0x4, event.state & 0x1
@@ -227,8 +241,6 @@ class OrganizerTab:
         drag, self._drag = self._drag, None
         if drag and drag["active"]:
             new_positions = self.org.move(sorted(self.selected), self._drop_index_at(event))
-            if new_positions != sorted(self.selected):
-                self.dirty = True
             self.selected = set(new_positions)
             self._changed()
         else:
@@ -256,6 +268,8 @@ class OrganizerTab:
             self.open_path(path)
 
     def open_path(self, path):
+        if self._task.busy:
+            return
         try:
             self.org.open_file(path, self._ask_password)
         except (PasswordIncorrectError, PdfToolError, OSError) as exc:
@@ -263,11 +277,14 @@ class OrganizerTab:
             return
         self.selected.clear()
         self.anchor = None
-        self.dirty = False
+        self._failed.clear()  # 重新開啟時，之前畫不出來的縮圖再試一次
+        self.status_var.set("")
         self.canvas.yview_moveto(0)
         self._changed()
 
     def _insert(self, paths=None):
+        if self._task.busy:
+            return
         if not self.org.pages:
             return self._open()
         paths = paths or filedialog.askopenfilenames(parent=self.frame, title="插入 PDF",
@@ -284,10 +301,11 @@ class OrganizerTab:
             inserted += count
         if inserted:
             self.selected = set(range(at - inserted, at))
-            self.dirty = True
             self._changed()
 
     def _on_drop(self, event):
+        if self._task.busy:
+            return
         paths = [p for p in self.canvas.tk.splitlist(event.data) if p.lower().endswith(".pdf") and os.path.isfile(p)]
         if not paths:
             return
@@ -298,13 +316,12 @@ class OrganizerTab:
             self._insert(paths)
 
     def _rotate(self, degrees):
-        if self.selected:
+        if self.selected and not self._task.busy:
             self.org.rotate(self.selected, degrees)
-            self.dirty = True
             self._changed()
 
     def _delete(self):
-        if not self.selected:
+        if not self.selected or self._task.busy:
             return
         try:
             self.org.delete(self.selected)
@@ -312,18 +329,16 @@ class OrganizerTab:
             messagebox.showwarning("無法刪除", str(exc), parent=self.frame)
             return
         self.selected.clear()
-        self.dirty = True
         self._changed()
 
     def _undo(self):
-        if self.org.undo():
+        if not self._task.busy and self.org.undo():
             self.selected.clear()
-            self.dirty = True
             self._changed()
         return "break"
 
     def _save(self):
-        if not self.org.pages:
+        if not self.org.pages or self._task.busy:
             return
         first = self.org.pages[0].source
         dst = filedialog.asksaveasfilename(
@@ -337,14 +352,24 @@ class OrganizerTab:
         if os.path.normcase(os.path.abspath(dst)) in {os.path.normcase(p.source) for p in self.org.pages}:
             messagebox.showerror("無法儲存", "不能覆蓋正在使用的來源檔案，請換一個檔名。", parent=self.frame)
             return
-        try:
-            self.org.save(dst)
-        except (ValueError, OSError, PdfToolError) as exc:
-            messagebox.showerror("無法儲存", str(exc), parent=self.frame)
-            return
-        self.dirty = False
-        self.status_var.set(f"已儲存：{dst}（{len(self.org.pages)} 頁）")
+        # 在背景執行緒存檔；用目前清單的快照，存檔期間停用所有編輯。
+        pages, passwords = list(self.org.pages), dict(self.org.passwords)
+        self.status_var.set(f"儲存中（{len(pages)} 頁）…")
+        self._task.start(lambda: self.org.save(dst, pages=pages, passwords=passwords),
+                         on_done=lambda _: self._save_done(dst, pages), on_error=self._save_failed)
         self._sync_buttons()
+
+    def _save_done(self, dst, pages):
+        self.org.mark_saved(pages)
+        self._sync_buttons()
+        self.status_var.set(f"已儲存：{dst}（{len(pages)} 頁）")
+
+    def _save_failed(self, exc):
+        known = (ValueError, OSError, PdfToolError)
+        text = str(exc) if isinstance(exc, known) else f"{type(exc).__name__}: {exc}"
+        self._sync_buttons()
+        self.status_var.set(f"無法儲存：{text}")
+        messagebox.showerror("無法儲存", text, parent=self.frame)
 
     def _changed(self):
         self._redraw()
@@ -353,13 +378,16 @@ class OrganizerTab:
     def _sync_buttons(self):
         has_pages = bool(self.org.pages)
         has_sel = bool(self.selected)
+        idle = not self._task.busy
         states = {
-            "插入 PDF…": has_pages, "↺ 向左轉": has_sel, "↻ 向右轉": has_sel, "刪除": has_sel,
+            "開啟 PDF…": True, "插入 PDF…": has_pages, "↺ 向左轉": has_sel, "↻ 向右轉": has_sel, "刪除": has_sel,
             "復原": self.org.can_undo, "另存新檔…": has_pages,
         }
         for text, enabled in states.items():
-            self._buttons[text].configure(state="normal" if enabled else "disabled")
-        if has_pages and not self.status_var.get().startswith("已儲存"):
+            self._buttons[text].configure(state="normal" if enabled and idle else "disabled")
+        if not idle:
+            return
+        if has_pages and not self.status_var.get().startswith(("已儲存", "無法儲存")):
             sources = len({p.source for p in self.org.pages})
             text = f"共 {len(self.org.pages)} 頁，選取 {len(self.selected)} 頁"
             if sources > 1:
