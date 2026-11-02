@@ -1,4 +1,3 @@
-# >>> [地端] L4 | tmp/projects/PDF_TOOL_cloud-904ffc2e/20261028062538-sanitize_output_name/fname.py
 def sanitize_output_name(name):
     if not isinstance(name, str):
         raise TypeError("Input must be a string")
@@ -20,4 +19,3 @@ def sanitize_output_name(name):
     
     # Return "output" if the result is an empty string
     return "output" if not sanitized_name else sanitized_name
-# <<< [地端]

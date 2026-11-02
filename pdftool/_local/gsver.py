@@ -1,4 +1,3 @@
-# >>> [地端] L3 | tmp/projects/PDF_TOOL_cloud-904ffc2e/20261028062521-parse_gs_version/gsver.py
 import re
 
 def parse_gs_version(text):
@@ -22,4 +21,3 @@ def parse_gs_version(text):
 # print(parse_gs_version("9.56"))  # Output: (9, 56, 0)
 # print(parse_gs_version("  10.02.1\r\n"))  # Output: (10, 2, 1)
 # print(parse_gs_version("no version"))  # Raises ValueError
-# <<< [地端]

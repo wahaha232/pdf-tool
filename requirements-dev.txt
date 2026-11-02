@@ -1,2 +1,5 @@
+-r requirements.txt
 pyinstaller
 pefile
+pyflakes
+reportlab>=4.0

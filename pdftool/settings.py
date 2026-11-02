@@ -42,7 +42,9 @@ def load_settings(path=None):
 
 def save_settings(settings, path=None):
     path = path or settings_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    folder = os.path.dirname(path)
+    if folder:  # 只給檔名時存在目前的資料夾，os.makedirs("") 會出錯
+        os.makedirs(folder, exist_ok=True)
     data = {key: settings.get(key, value) for key, value in DEFAULTS.items()}
     part = path + ".part"
     with open(part, "w", encoding="utf-8") as fh:

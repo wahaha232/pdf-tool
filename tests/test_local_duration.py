@@ -11,9 +11,9 @@ class FormatDurationTests(unittest.TestCase):
         self.assertEqual(format_duration(0), "0 s")
         self.assertEqual(format_duration(0.75), "0.75 s")
         self.assertEqual(format_duration(5.0), "5 s")
-        self.assertEqual(format_duration(59.996), "60 s")
+        self.assertEqual(format_duration(59.996), "1 min 00 s")
         self.assertEqual(format_duration(65), "1 min 05 s")
-        self.assertEqual(format_duration(3599.6), "60 min 00 s")
+        self.assertEqual(format_duration(3599.6), "1 h 00 min")
         self.assertEqual(format_duration(3725), "1 h 02 min")
 
     def test_negative_raises_value_error(self):

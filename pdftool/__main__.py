@@ -10,6 +10,16 @@ from .config import default_config_path, load_config
 from .ui import DND_AVAILABLE, PdfToolApp, create_root
 
 
+_REQUIRED_CHECKS = ("encryption_roundtrip", "render_ok", "thumbnail_ok", "theme_ok", "tray_ok")
+_OPTIONAL_CHECKS = ("ghostscript_ran", "ocr_ran")  # None 表示沒有這項外部程式，不算失敗
+
+
+def all_checks_passed(report):
+    """自我檢查的 ok：必要項目都成功，而且有執行的外部程式（Ghostscript、OCR）也都成功。"""
+    return (all(report.get(key) is True for key in _REQUIRED_CHECKS)
+            and all(report.get(key) is not False for key in _OPTIONAL_CHECKS))
+
+
 def _self_check(config):
     """不開視窗驗證執行環境；打包後用來確認相依套件都有被包進去。"""
     import pikepdf
@@ -39,7 +49,6 @@ def _self_check(config):
             gs_ran = bool(result["ok"] or result["bigger"])
     render_ok, ocr_ran = _check_render_and_ocr(config)
     return {
-        "ok": True,
         "frozen": bool(getattr(sys, "frozen", False)),
         "config_path": config["config_path"],
         "ghostscript_available": config["ghostscript_available"],
@@ -123,13 +132,14 @@ def main(argv=None):
         report = _self_check(config)
         report.update(thumbnail_ok=thumbnail_ok, theme=theme, theme_ok=theme.startswith("sun-valley"),
                       tray_ok=tray_ok)
+        report["ok"] = all_checks_passed(report)
         if args.self_check_report:
             with open(args.self_check_report, "w", encoding="utf-8") as fh:
                 json.dump(report, fh, ensure_ascii=False, indent=2)
         # 無主控台的 exe 沒有 stdout。
         if sys.stdout is not None:
-            print(f"自我檢查通過；Ghostscript 可用：{config['ghostscript_available']}")
-        return 0
+            print(f"自我檢查{'通過' if report['ok'] else '失敗'}；Ghostscript 可用：{config['ghostscript_available']}")
+        return 0 if report["ok"] else 1
     root.mainloop()
     return 0
 

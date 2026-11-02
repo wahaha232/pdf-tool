@@ -32,9 +32,48 @@ NAME = "PDFTool"
 DIST = os.path.join(ROOT, "dist", NAME)
 GS_FILES = ("gswin64c.exe", "gsdll64.dll")
 GS_SOURCE_URL = "https://github.com/ArtifexSoftware/ghostpdl-downloads/releases"
+VERSION_FILE = os.path.join(ROOT, "build", "version_info.txt")
+
+
+def app_version():
+    """pdftool.__version__（直接讀檔，不匯入套件，避免連帶載入 tkinter 等相依套件）。"""
+    with open(os.path.join(ROOT, "pdftool", "__init__.py"), encoding="utf-8") as fh:
+        for line in fh:
+            if line.startswith("__version__"):
+                return line.split("=", 1)[1].strip().strip("\"'")
+    raise SystemExit("pdftool/__init__.py 裡找不到 __version__")
+
+
+def write_version_file(path, version):
+    """產生 PyInstaller --version-file 用的版本資訊（exe 內容 → 詳細資料會顯示）。"""
+    numbers = [int(part) for part in version.split(".")[:4]]
+    numbers += [0] * (4 - len(numbers))
+    tup = tuple(numbers)
+    text = f"""VSVersionInfo(
+  ffi=FixedFileInfo(filevers={tup}, prodvers={tup}, mask=0x3f, flags=0x0, OS=0x40004,
+                    fileType=0x1, subtype=0x0, date=(0, 0)),
+  kids=[
+    StringFileInfo([
+      StringTable('040404B0', [
+        StringStruct('FileDescription', 'PDF 工具'),
+        StringStruct('FileVersion', '{version}'),
+        StringStruct('InternalName', '{NAME}'),
+        StringStruct('OriginalFilename', '{NAME}.exe'),
+        StringStruct('ProductName', 'PDF 工具'),
+        StringStruct('ProductVersion', '{version}')])
+    ]),
+    VarFileInfo([VarStruct('Translation', [0x0404, 1200])])
+  ]
+)
+"""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return path
 
 
 def build():
+    write_version_file(VERSION_FILE, app_version())
     args = [
         sys.executable, "-m", "PyInstaller",
         "--noconfirm", "--clean",
@@ -55,6 +94,7 @@ def build():
         # 程式圖示（視窗、通知區域）與 exe 的圖示。
         "--add-data", os.path.join(ROOT, "pdftool", "assets") + os.pathsep + "pdftool/assets",
         "--icon", os.path.join(ROOT, "pdftool", "assets", "app.ico"),
+        "--version-file", VERSION_FILE,
         # 用不到、但會被連帶打包的模組：AVIF 圖片支援（7.5 MB）、lxml（pikepdf 的 XMP 中繼資料才用）、SSL。
         "--exclude-module", "PIL._avif",
         "--exclude-module", "PIL.AvifImagePlugin",
@@ -101,7 +141,7 @@ def bundle_ghostscript(source, dest_root):
                 shutil.copy2(path, os.path.join(gs_root, name))
                 copied.append(name)
     lines = [
-        f"本資料夾內含 Ghostscript（{version or '版本不明'}），取自 {src_bin}。",
+        f"本資料夾內含 Ghostscript（{version or '版本不明'}）。",
         "Ghostscript 由 Artifex Software 以 GNU Affero General Public License（AGPL）v3 授權。",
         f"原始碼：{GS_SOURCE_URL}",
         "授權全文：https://www.gnu.org/licenses/agpl-3.0.html",
@@ -154,6 +194,7 @@ def strip_debug(folder, strip=None):
     """去除 MinGW 編譯的 exe／DLL 裡的除錯資訊（Tesseract 的 libtesseract-5.dll 有 93 MB 是除錯資訊）。
 
     只動檔案裡的除錯區段，程式碼不變。回傳省下的位元組數；沒有 strip 時回傳 None。
+    個別檔案處理失敗時只提示、保留原檔，不中斷打包。
     """
     strip = strip or find_strip()
     if not strip:
@@ -161,7 +202,10 @@ def strip_debug(folder, strip=None):
     files = [os.path.join(folder, n) for n in os.listdir(folder) if n.lower().endswith((".dll", ".exe"))]
     before = sum(os.path.getsize(p) for p in files)
     for path in files:
-        subprocess.run([strip, "--strip-debug", path], check=True, capture_output=True)
+        try:
+            subprocess.run([strip, "--strip-debug", path], check=True, capture_output=True, timeout=300)
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"無法去除 {os.path.basename(path)} 的除錯資訊，保留原檔：{exc}")
     return before - sum(os.path.getsize(p) for p in files)
 
 
@@ -200,7 +244,7 @@ def bundle_tesseract(exe, tessdata_sources, dest_root):
             shutil.copy2(path, os.path.join(dest, name))
     with open(os.path.join(dest, "TESSERACT-NOTICE.txt"), "w", encoding="utf-8") as fh:
         fh.write(
-            f"本資料夾內含 Tesseract OCR（取自 {src_dir}）及其相依函式庫。\n"
+            "本資料夾內含 Tesseract OCR 及其相依函式庫。\n"
             "Tesseract 採用 Apache License 2.0（見 LICENSE）；語言檔來自 github.com/tesseract-ocr/tessdata_best"
             " 與 tessdata_fast（直書模型），同為 Apache License 2.0。\n"
             "相依函式庫（Leptonica、libpng、libjpeg、libtiff、zlib 等）各有其開放原始碼授權，"
@@ -215,12 +259,12 @@ def self_check(expect_bundled=False, expect_ocr=False):
     if os.path.exists(report):
         os.remove(report)
     completed = subprocess.run([exe, "--self-check", "--self-check-report", report], timeout=180)
-    if completed.returncode != 0 or not os.path.isfile(report):
+    if not os.path.isfile(report):
         raise SystemExit(f"自我檢查失敗：結束碼 {completed.returncode}")
     with open(report, encoding="utf-8") as fh:
         result = json.load(fh)
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    if not all(result.get(k) for k in ("ok", "frozen", "drag_and_drop", "encryption_roundtrip", "render_ok",
+    if completed.returncode != 0 or not all(result.get(k) for k in ("ok", "frozen", "drag_and_drop", "encryption_roundtrip", "render_ok",
                                        "thumbnail_ok", "theme_ok", "tray_ok")):
         raise SystemExit("自我檢查結果不完整，請看上面的內容")
     if expect_bundled and not (result.get("ghostscript_source") == "bundled" and result.get("ghostscript_ran")):
@@ -230,16 +274,25 @@ def self_check(expect_bundled=False, expect_ocr=False):
     return exe
 
 
-def create_shortcut(exe):
-    """在目前使用者的桌面建立捷徑（透過 PowerShell 的 WScript.Shell）。"""
-    script = (
+def _ps_quote(text):
+    """PowerShell 單引號字串：裡面的 ' 要寫成 ''。"""
+    return "'" + str(text).replace("'", "''") + "'"
+
+
+def shortcut_script(exe):
+    return (
         "$s = New-Object -ComObject WScript.Shell; "
         "$d = [Environment]::GetFolderPath('Desktop'); "
-        f"$l = $s.CreateShortcut((Join-Path $d '{NAME}.lnk')); "
-        f"$l.TargetPath = '{exe}'; "
-        f"$l.WorkingDirectory = '{os.path.dirname(exe)}'; "
-        "$l.Save(); Join-Path $d 'PDFTool.lnk'"
+        f"$l = $s.CreateShortcut((Join-Path $d {_ps_quote(NAME + '.lnk')})); "
+        f"$l.TargetPath = {_ps_quote(exe)}; "
+        f"$l.WorkingDirectory = {_ps_quote(os.path.dirname(exe))}; "
+        f"$l.Save(); Join-Path $d {_ps_quote(NAME + '.lnk')}"
     )
+
+
+def create_shortcut(exe):
+    """在目前使用者的桌面建立捷徑（透過 PowerShell 的 WScript.Shell）。"""
+    script = shortcut_script(exe)
     out = subprocess.run(["powershell", "-NoProfile", "-Command", script],
                          check=True, capture_output=True, text=True)
     print("已建立捷徑：" + out.stdout.strip())

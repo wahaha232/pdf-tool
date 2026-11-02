@@ -2,6 +2,8 @@
 
 Windows 桌面小工具，使用 Python 3.10 以上與 tkinter 開發，介面套用 [Sun Valley](https://github.com/rdbende/Sun-Valley-ttk-theme) 主題（Windows 11 風格，有淺色和深色）。輸出一律另存新檔，不覆寫原檔。
 
+**所有輸出都不加密**：壓縮、解除限制、修復、OCR、合併、拆分、移除／提取頁面、頁面整理產生的檔案都是未加密的 PDF，原檔的開啟密碼與權限限制（禁止複製、列印等）都會一併移除。需要保護的檔案，請在處理後自行重新加密。
+
 ## 功能
 
 視窗分成四個分頁：
@@ -128,9 +130,12 @@ python -m venv .venv
 ## 測試
 
 ```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt   # 含產生測試資料用的 ReportLab
 .\.venv\Scripts\python.exe testdata\make_testdata.py
 .\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
+
+`requirements.txt` 只有執行程式需要的套件；`requirements-dev.txt` 會先載入它，再加上打包（PyInstaller、pefile）、檢查（pyflakes）與產生測試資料（ReportLab）用的套件。介面相關的測試不會顯示視窗。
 
 測試資料都是程式產生的，不含任何真實文件。OCR 的實測需要 Tesseract、語言檔，以及 Windows 內建的微軟正黑體；缺少時會自動略過。
 
@@ -147,11 +152,14 @@ python -m venv .venv
   - exe 能不能啟動
   - pikepdf 與加密支援、pdfium 縮圖、縮圖顯示（PIL.ImageTk）、拖放功能是否都有包進去
   - 有內建 Ghostscript 或 OCR 時，exe 是否使用內建的那一份，並實際壓縮一次、辨識一次
+  - 報告裡的 `ok` 反映上述所有項目的實際結果，任一項失敗 exe 會回傳結束碼 1
+- **版本資訊**：exe 的「內容 → 詳細資料」會顯示版本，取自 `pdftool/__init__.py` 的 `__version__`。
 - **排除用不到的模組**：PIL 的 AVIF 圖片支援、lxml、SSL 都不會打包進去，約省 15 MB。
 - **`--bundle-gs`**：複製本機的 `gswin64c.exe`、`gsdll64.dll` 與授權說明，約 25 MB。
 - **`--bundle-ocr`**：複製本機的 `tesseract.exe`，以及它實際需要的 DLL（用 pefile 分析），再加上語言檔與授權說明，約 65 MB，其中語言檔佔 44 MB。
   - **去除除錯資訊**：複製完會用 GNU `strip --strip-debug` 去除除錯資訊。`libtesseract-5.dll` 會從 97 MB 變成 4 MB，程式碼不變，辨識結果也相同。
-  - **`strip` 的來源**：會從環境變數 `STRIP`、PATH，或 winget 安裝的 WinLibs 尋找。找不到時會略過這一步並提示，資料夾會多約 90 MB。
+  - **`strip` 的來源**：會從環境變數 `STRIP`、PATH，或 winget 安裝的 WinLibs 尋找。找不到時會略過這一步並提示，資料夾會多約 90 MB；個別檔案處理失敗時也只提示並保留原檔，不會中斷打包。
+  - 授權說明檔（`GHOSTSCRIPT-NOTICE.txt`、`TESSERACT-NOTICE.txt`）不會寫入建置電腦的本機路徑。
 - **`--shortcut`**：在桌面建立捷徑。
 - **`--skip-build`**：只做驗證，不重新打包。
 
