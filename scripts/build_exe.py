@@ -17,6 +17,8 @@ gswin64c.exe 和 gsdll64.dll 複製到 dist\\PDFTool\\ghostscript\\bin，程式�
 授權說明；把含 Ghostscript 的版本給別人時，必須遵守 AGPL。
 打包完會用 --self-check 驗證 exe 能啟動、pikepdf 和拖放功能都有被包進去；
 有包 Ghostscript 時，還會確認 exe 用的是內建的那一份，並實際壓縮一次。
+打包後會刪掉用不到的資料（tkinterdnd2 附的其他平台版本、Tcl clock 指令的時區與語系資料），約省 5 MB。
+加上 --zip 會在自我檢查通過後產生 dist\PDFTool-<版本>-win64.zip，方便傳到別台電腦。
 """
 
 import argparse
@@ -26,6 +28,7 @@ import os
 import shutil
 import subprocess
 import sys
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NAME = "PDFTool"
@@ -33,6 +36,12 @@ DIST = os.path.join(ROOT, "dist", NAME)
 GS_FILES = ("gswin64c.exe", "gsdll64.dll")
 GS_SOURCE_URL = "https://github.com/ArtifexSoftware/ghostpdl-downloads/releases"
 VERSION_FILE = os.path.join(ROOT, "build", "version_info.txt")
+# 程式沒有用到 Tcl 的 clock 指令，它的時區與語系資料可以刪；Tk 對話框的語系（_tk_data\msgs）要保留。
+UNUSED_DIRS = (("_internal", "_tcl_data", "tzdata"), ("_internal", "_tcl_data", "msgs"))
+TKDND_DIR = ("_internal", "tkinterdnd2", "tkdnd")
+TKDND_KEEP = "win-x64"  # tkinterdnd2 在 64 位元 Windows、Tcl 8.6 上只載入這個資料夾
+# 在 dist 裡執行過 exe 會產生個人設定，不放進 zip。
+ZIP_SKIP = ("settings.json", "config.json")
 
 
 def app_version():
@@ -106,6 +115,48 @@ def build():
     subprocess.run(args, check=True, cwd=ROOT)
     for name in ("config.example.json", "README.md"):
         shutil.copy2(os.path.join(ROOT, name), os.path.join(DIST, name))
+    print(f"已刪除用不到的資料，省下 {trim_unused(DIST) / 1048576:.1f} MB")
+
+
+def _tree_size(folder):
+    return sum(os.path.getsize(os.path.join(base, name)) for base, _, files in os.walk(folder) for name in files)
+
+
+def trim_unused(dist):
+    """刪掉打包後用不到的資料夾，回傳省下的位元組數。
+
+    找不到 win-x64 的 tkdnd 時不動 tkdnd，避免刪光後拖放功能失效（自我檢查會再確認拖放可用）。
+    """
+    targets = [os.path.join(dist, *parts) for parts in UNUSED_DIRS]
+    tkdnd = os.path.join(dist, *TKDND_DIR)
+    if os.path.isdir(os.path.join(tkdnd, TKDND_KEEP)):
+        targets += [os.path.join(tkdnd, name) for name in os.listdir(tkdnd) if name != TKDND_KEEP]
+    saved = 0
+    for path in targets:
+        if os.path.isdir(path):
+            saved += _tree_size(path)
+            shutil.rmtree(path)
+    return saved
+
+
+def make_zip(dist, version):
+    """把整個資料夾壓成 dist 旁邊的 PDFTool-<版本>-win64.zip，解壓後是一個 PDFTool 資料夾。
+
+    先寫成 .part 再改名，中途失敗不會留下不完整的 zip；根目錄的個人設定檔（ZIP_SKIP）不放進去。
+    """
+    path = os.path.join(os.path.dirname(dist), f"{NAME}-{version}-win64.zip")
+    part = path + ".part"
+    with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        for base, dirs, files in os.walk(dist):
+            dirs.sort()
+            for name in sorted(files):
+                full = os.path.join(base, name)
+                rel = os.path.relpath(full, dist)
+                if rel.lower() in ZIP_SKIP:
+                    continue
+                zf.write(full, os.path.join(NAME, rel))
+    os.replace(part, path)
+    return path
 
 
 def bundle_ghostscript(source, dest_root):
@@ -311,6 +362,7 @@ def main():
         "--bundle-ocr", nargs="?", const="auto", default=None, metavar="TESSERACT",
         help="一起包進 Tesseract OCR；可指定 tesseract.exe，不指定就用本機自動找到的那一份",
     )
+    parser.add_argument("--zip", action="store_true", help="自我檢查通過後另外產生 zip 壓縮檔")
     args = parser.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -341,6 +393,9 @@ def main():
         print(f"已內建 Tesseract：{folder}，語言：{', '.join(langs)}")
     exe = self_check(expect_bundled=bool(args.bundle_gs), expect_ocr=bool(args.bundle_ocr))
     print(f"完成：{exe}")
+    if args.zip:
+        path = make_zip(DIST, app_version())
+        print(f"已產生壓縮檔：{path}（{os.path.getsize(path) / 1048576:.1f} MB）")
     if args.shortcut:
         create_shortcut(exe)
 

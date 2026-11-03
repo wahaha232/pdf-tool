@@ -125,7 +125,8 @@ class BuildExeTests(unittest.TestCase):
     def test_build_passes_version_file(self):
         captured = {}
         with mock.patch.object(build_exe.subprocess, "run", side_effect=lambda args, **k: captured.update(args=args)), \
-                mock.patch.object(build_exe.shutil, "copy2"):
+                mock.patch.object(build_exe.shutil, "copy2"), \
+                mock.patch.object(build_exe, "trim_unused", return_value=0):  # 不要動到真正的 dist
             build_exe.build()
         args = captured["args"]
         self.assertIn("--version-file", args)

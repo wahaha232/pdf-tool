@@ -59,6 +59,48 @@ class BundleGhostscriptTests(unittest.TestCase):
         self.assertFalse(os.path.exists(self.dist))
 
 
+class TrimAndZipTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dist = os.path.join(self.tmp.name, "dist", "PDFTool")
+        self.tkdnd = os.path.join(self.dist, "_internal", "tkinterdnd2", "tkdnd")
+        self.tcl = os.path.join(self.dist, "_internal", "_tcl_data")
+
+    def test_trim_keeps_win_x64_and_tcl_encodings(self):
+        for platform in ("win-x64", "win-x86", "linux-x64", "osx-arm64"):
+            _touch(os.path.join(self.tkdnd, platform, "lib.dll"), b"1234")
+        _touch(os.path.join(self.tcl, "tzdata", "Asia", "Taipei"), b"12")
+        _touch(os.path.join(self.tcl, "msgs", "zh_tw.msg"), b"12")
+        _touch(os.path.join(self.tcl, "encoding", "cp950.enc"))
+        _touch(os.path.join(self.dist, "_internal", "_tk_data", "msgs", "zh_cn.msg"))
+        self.assertEqual(build_exe.trim_unused(self.dist), 4 * 3 + 2 * 2)
+        self.assertEqual(os.listdir(self.tkdnd), ["win-x64"])
+        self.assertEqual(os.listdir(self.tcl), ["encoding"])
+        self.assertTrue(os.path.isdir(os.path.join(self.dist, "_internal", "_tk_data", "msgs")))
+        self.assertEqual(build_exe.trim_unused(self.dist), 0)  # 重複執行不出錯
+
+    def test_trim_leaves_tkdnd_alone_without_win_x64(self):
+        _touch(os.path.join(self.tkdnd, "win-arm64", "lib.dll"))
+        build_exe.trim_unused(self.dist)
+        self.assertEqual(os.listdir(self.tkdnd), ["win-arm64"])
+
+    def test_zip_has_top_folder_and_skips_personal_settings(self):
+        import zipfile
+
+        _touch(os.path.join(self.dist, "PDFTool.exe"), b"exe")
+        _touch(os.path.join(self.dist, "_internal", "settings.json"), b"{}")  # 不在根目錄，不是個人設定
+        _touch(os.path.join(self.dist, "settings.json"), b"{}")
+        _touch(os.path.join(self.dist, "Config.json"), b"{}")
+        path = build_exe.make_zip(self.dist, "9.9.9")
+        self.assertEqual(path, os.path.join(self.tmp.name, "dist", "PDFTool-9.9.9-win64.zip"))
+        self.assertFalse(os.path.exists(path + ".part"))
+        with zipfile.ZipFile(path) as zf:
+            self.assertIsNone(zf.testzip())
+            self.assertEqual(sorted(zf.namelist()), ["PDFTool/PDFTool.exe", "PDFTool/_internal/settings.json"])
+            self.assertEqual(zf.read("PDFTool/PDFTool.exe"), b"exe")
+
+
 class StripDebugTests(unittest.TestCase):
     def test_without_strip_returns_none(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -170,7 +170,8 @@ python -m venv .venv
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe scripts\build_exe.py                            # 不含外部程式，約 55 MB
-.\.venv\Scripts\python.exe scripts\build_exe.py --bundle-gs --bundle-ocr   # 含 Ghostscript 與 OCR，約 146 MB
+.\.venv\Scripts\python.exe scripts\build_exe.py --bundle-gs --bundle-ocr   # 含 Ghostscript 與 OCR，約 141 MB
+.\.venv\Scripts\python.exe scripts\build_exe.py --bundle-gs --bundle-ocr --zip   # 另外產生 zip，約 83 MB
 ```
 
 - **輸出位置**：`dist\PDFTool\`。
@@ -186,6 +187,8 @@ python -m venv .venv
   - **去除除錯資訊**：複製完會用 GNU `strip --strip-debug` 去除除錯資訊。`libtesseract-5.dll` 會從 97 MB 變成 4 MB，程式碼不變，辨識結果也相同。
   - **`strip` 的來源**：會從環境變數 `STRIP`、PATH，或 winget 安裝的 WinLibs 尋找。找不到時會略過這一步並提示，資料夾會多約 90 MB；個別檔案處理失敗時也只提示並保留原檔，不會中斷打包。
   - 授權說明檔（`GHOSTSCRIPT-NOTICE.txt`、`TESSERACT-NOTICE.txt`）不會寫入建置電腦的本機路徑。
+- **刪除用不到的資料**：打包後會刪掉 tkinterdnd2 附的其他平台版本（只留 `win-x64`），以及 Tcl `clock` 指令的時區與語系資料，約省 3.4 MB。
+- **`--zip`**：自我檢查通過後，另外產生 `dist\PDFTool-<版本>-win64.zip`，解壓後是一個 `PDFTool` 資料夾，方便傳到別台電腦。資料夾根目錄的 `settings.json`、`config.json`（在 dist 裡執行過 exe 產生的個人設定）不會放進去。
 - **`--shortcut`**：在桌面建立捷徑。
 - **`--skip-build`**：只做驗證，不重新打包。
 
