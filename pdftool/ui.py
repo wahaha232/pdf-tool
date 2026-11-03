@@ -66,6 +66,7 @@ class PdfToolApp:
         self._action = None
         self._task = BackgroundTask(root)
         self._tray_hint_shown = False
+        self._closing = False  # 結束程式時設為 True，讓等待密碼的背景工作立刻放棄
         self.level_var = tk.StringVar(value=config.get("default_level", "recommended"))
         self.status_var = tk.StringVar(value="")
         # "beside"：輸出放在原檔旁邊；"folder"：全部輸出到 self._output_dir。
@@ -144,6 +145,7 @@ class PdfToolApp:
                 self._show_from_tray()
             if not messagebox.askyesno("確定要結束？", "、".join(reasons) + "。確定要結束嗎？", parent=self.root):
                 return
+        self._closing = True
         self._cancel.set()
         self.tray.hide()
         self.root.destroy()
@@ -266,7 +268,7 @@ class PdfToolApp:
             row=1, column=0, sticky="w", pady=(4, 0))
 
         # ---- 結果 ----
-        results = ttk.LabelFrame(main, text="處理結果", padding=10)
+        results = ttk.LabelFrame(main, text="處理結果（按兩下開啟輸出檔，右鍵可開啟所在資料夾）", padding=10)
         results.grid(row=4, column=0, sticky="nsew", pady=(10, 0))
         results.columnconfigure(0, weight=1)
         results.rowconfigure(0, weight=1)
@@ -284,6 +286,13 @@ class PdfToolApp:
         self.tree.configure(yscrollcommand=tree_scroll.set)
         self.tree.grid(row=0, column=0, sticky="nsew")
         tree_scroll.grid(row=0, column=1, sticky="ns")
+        self._row_paths = {}  # 表格列 → (輸出檔, 來源檔)
+        self._result_menu = tk.Menu(root, tearoff=0)
+        self._result_menu.add_command(label="開啟輸出檔", command=lambda: self._menu_action("open"))
+        self._result_menu.add_command(label="開啟所在資料夾", command=lambda: self._menu_action("folder"))
+        self._result_menu.add_command(label="複製路徑", command=lambda: self._menu_action("copy"))
+        self.tree.bind("<Double-1>", self._on_result_double)
+        self.tree.bind("<Button-3>", self._on_result_menu)
 
         dnd = DND_FILES if DND_AVAILABLE else None
         self.page_tools = PageToolsTab(notebook, dnd)
@@ -554,10 +563,76 @@ class PdfToolApp:
         self._busy = False
         self._enable_actions()
         size = os.path.getsize(dst)
-        self.tree.insert("", "end", tags=("ok",), values=(
-            os.path.basename(dst), "合併", f"{len(files)} 個檔案", format_size(size), "", "",
-            f"成功｜依清單順序合併 {len(files)} 個檔案"))
+        self._add_result_row(
+            (os.path.basename(dst), "合併", f"{len(files)} 個檔案", format_size(size), "", "",
+             f"成功｜依清單順序合併 {len(files)} 個檔案"),
+            "ok", output=dst, source=files[0])
         self.status_var.set(f"已合併 {len(files)} 個檔案：{dst}")
+
+    # ---- 處理結果表格：按兩下開啟、右鍵選單 ------------------------------------
+    def _add_result_row(self, values, tag, output=None, source=None):
+        item = self.tree.insert("", "end", values=values, tags=(tag,))
+        self._row_paths[item] = (output, source)
+        self.tree.yview_moveto(1.0)
+        return item
+
+    def _row_target(self, item):
+        """這一列要開啟的檔案：有輸出檔就用輸出檔，否則用來源檔（失敗、取消、未變小的列）。"""
+        output, source = self._row_paths.get(item, (None, None))
+        if output and os.path.exists(output):
+            return output, True
+        if source and os.path.exists(source):
+            return source, False
+        return None, False
+
+    def _on_result_double(self, event):
+        item = self.tree.identify_row(event.y)
+        if not item:
+            return
+        path, is_output = self._row_target(item)
+        if path and is_output:
+            self._open_path(path)
+        elif path:
+            self.status_var.set("這一列沒有產生輸出檔；可以按右鍵開啟來源檔或所在資料夾。")
+        else:
+            self.status_var.set("找不到這一列的檔案，可能已被移動或刪除。")
+
+    def _on_result_menu(self, event):
+        item = self.tree.identify_row(event.y)
+        if not item:
+            return
+        self.tree.selection_set(item)
+        path, is_output = self._row_target(item)
+        menu = self._result_menu
+        menu.entryconfigure(0, label="開啟輸出檔" if is_output else "開啟來源檔",
+                            state="normal" if path else "disabled")
+        for index in (1, 2):
+            menu.entryconfigure(index, state="normal" if path else "disabled")
+        self._menu_item = item
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def _menu_action(self, action):
+        path, _ = self._row_target(getattr(self, "_menu_item", ""))
+        if not path:
+            return
+        if action == "open":
+            self._open_path(path)
+        elif action == "folder":
+            # explorer 的 /select 會開啟資料夾並選取該檔案。
+            subprocess.Popen(f'explorer /select,"{os.path.normpath(path)}"')
+        elif action == "copy":
+            self.root.clipboard_clear()
+            self.root.clipboard_append(os.path.normpath(path))
+            self.status_var.set(f"已複製路徑：{path}")
+
+    def _open_path(self, path):
+        try:
+            os.startfile(path)
+        except OSError as exc:
+            messagebox.showerror("無法開啟", f"{path}\n{exc}", parent=self.root)
 
     def _start(self, action, files, level, options=None):
         if self._busy:
@@ -598,11 +673,16 @@ class PdfToolApp:
         self._queue.put(("done", summary))
 
     def _ask_password(self, path):
+        """背景執行緒呼叫：等到使用者回答為止，不設時限（以前 300 秒一到就放棄，使用者還在輸入也一樣）。
+
+        按「取消」或結束程式時立刻放棄，不會讓背景工作一直卡在這裡。
+        """
         holder = {}
         event = threading.Event()
         self._queue.put(("password", path, holder, event))
-        if not event.wait(timeout=300):
-            return None
+        while not event.wait(timeout=0.2):
+            if self._cancel.is_set() or self._closing:
+                return None
         return holder.get("password")
 
     def _cancel_clicked(self):
@@ -629,10 +709,8 @@ class PdfToolApp:
         if kind == "row":
             row = message[1]
             tag = "ok" if row["ok"] else ("cancel" if row["cancelled"] else "fail")
-            self.tree.insert(
-                "",
-                "end",
-                values=(
+            self._add_result_row(
+                (
                     row["file"],
                     row["action"],
                     row["before"],
@@ -641,15 +719,16 @@ class PdfToolApp:
                     row.get("duration", ""),
                     row["status"] if not row["message"] else f"{row['status']}｜{row['message']}",
                 ),
-                tags=(tag,),
-            )
-            self.tree.yview_moveto(1.0)
+                tag, output=row.get("output"), source=row.get("path"))
         elif kind == "progress":
             done, total = message[1], message[2]
             self.progress.configure(maximum=max(total, 1), value=done)
             self.status_var.set(f"處理中（{done}/{total}）…")
         elif kind == "password":
             path, holder, event = message[1], message[2], message[3]
+            if self._cancel.is_set():
+                event.set()  # 使用者已經按了取消，不必再問密碼
+                return
             self._ensure_visible()
             password = simpledialog.askstring(
                 "需要開啟密碼",

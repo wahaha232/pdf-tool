@@ -25,6 +25,9 @@ class OrganizerTab:
         self._images = {}       # (source, index, rotation) → PhotoImage
         self._pending = set()
         self._failed = set()    # 畫不出來的縮圖（例如檔案已被刪除），不再重試
+        # 每次開新檔加 1；背景執行緒遇到舊世代的請求直接略過，不再白畫已經關掉的檔案。
+        self._generation = 0
+        self.thumb_var = tk.StringVar(value="")
         self._task = BackgroundTask(self.frame)
         self._requests = queue.Queue()
         self._results = queue.Queue()
@@ -80,7 +83,10 @@ class OrganizerTab:
         self.canvas.configure(yscrollcommand=scroll.set)
         self.canvas.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
-        ttk.Label(self.frame, textvariable=self.status_var).pack(fill="x", pady=(6, 0))
+        status_bar = ttk.Frame(self.frame)
+        status_bar.pack(fill="x", pady=(6, 0))
+        ttk.Label(status_bar, textvariable=self.status_var).pack(side="left")
+        ttk.Label(status_bar, textvariable=self.thumb_var, style="Muted.TLabel").pack(side="right")
 
         c = self.canvas
         c.bind("<Configure>", lambda e: self._redraw())
@@ -151,19 +157,21 @@ class OrganizerTab:
         key = (page.source, page.index, page.rotation)
         if key not in self._pending and key not in self._failed:
             self._pending.add(key)
-            self._requests.put((key, self.org.passwords.get(page.source)))
+            self._requests.put((self._generation, key, self.org.passwords.get(page.source)))
 
     def _render_worker(self):
         from .render import Renderer
 
         renderer = Renderer()
         while True:
-            key, password = self._requests.get()
+            generation, key, password = self._requests.get()
+            if generation != self._generation:
+                continue  # 已經開了別的檔案，這張不用畫
             try:
                 image = renderer.thumbnail(key[0], key[1], self.thumb, password=password, rotation=key[2])
             except Exception:
                 image = None
-            self._results.put((key, image))
+            self._results.put((generation, key, image))
 
     def _collect_thumbnails(self):
         from PIL import ImageTk
@@ -171,7 +179,9 @@ class OrganizerTab:
         changed = False
         try:
             while True:
-                key, image = self._results.get_nowait()
+                generation, key, image = self._results.get_nowait()
+                if generation != self._generation:
+                    continue
                 self._pending.discard(key)
                 if image is not None:
                     self._images[key] = ImageTk.PhotoImage(image)
@@ -182,7 +192,39 @@ class OrganizerTab:
             pass
         if changed and self._drag is None:
             self._redraw()
+        if changed or (not self._pending and self.thumb_var.get()):
+            self._update_thumb_progress()
         self.frame.after(80, self._collect_thumbnails)
+
+    def _update_thumb_progress(self):
+        """狀態列右側顯示縮圖進度，全部完成後清空。"""
+        keys = {(p.source, p.index, p.rotation) for p in self.org.pages}
+        done = sum(1 for key in keys if key in self._images or key in self._failed)
+        if keys and done < len(keys):
+            self.thumb_var.set(f"正在產生縮圖（{done}/{len(keys)}）…")
+        else:
+            failed = sum(1 for key in keys if key in self._failed)
+            self.thumb_var.set(f"{failed} 頁的縮圖無法產生" if failed else "")
+
+    def _reset_thumbnails(self):
+        """開新檔時：丟掉舊檔的縮圖與還沒畫的請求，釋放記憶體。"""
+        self._generation += 1
+        try:
+            while True:
+                self._requests.get_nowait()
+        except queue.Empty:
+            pass
+        self._pending.clear()
+        self._images.clear()
+        self._failed.clear()
+
+    def _prune_thumbnails(self):
+        """只保留目前清單用得到的縮圖（刪除頁面、旋轉後，舊的縮圖不再佔記憶體）。"""
+        if len(self._images) <= len(self.org.pages) * 2:
+            return
+        keys = {(p.source, p.index, p.rotation) for p in self.org.pages}
+        for key in [key for key in self._images if key not in keys]:
+            del self._images[key]
 
     # ---- 滑鼠：選取與拖曳 ---------------------------------------------------
     def _position_at(self, event):
@@ -277,7 +319,7 @@ class OrganizerTab:
             return
         self.selected.clear()
         self.anchor = None
-        self._failed.clear()  # 重新開啟時，之前畫不出來的縮圖再試一次
+        self._reset_thumbnails()  # 重新開啟時，之前畫不出來的縮圖也再試一次
         self.status_var.set("")
         self.canvas.yview_moveto(0)
         self._changed()
@@ -372,8 +414,10 @@ class OrganizerTab:
         messagebox.showerror("無法儲存", text, parent=self.frame)
 
     def _changed(self):
+        self._prune_thumbnails()
         self._redraw()
         self._sync_buttons()
+        self._update_thumb_progress()
 
     def _sync_buttons(self):
         has_pages = bool(self.org.pages)

@@ -50,9 +50,10 @@ class ThumbnailTests(_Tmp):
         fake = types.SimpleNamespace(
             _pending={key}, _failed=set(), _images={}, _results=queue.Queue(), _requests=queue.Queue(),
             _drag=None, _redraw=mock.Mock(), frame=types.SimpleNamespace(after=lambda ms, fn: None),
-            org=Organizer(), _collect_thumbnails=None,
+            org=Organizer(), _collect_thumbnails=None, _generation=0,
+            thumb_var=mock.Mock(get=lambda: ""), _update_thumb_progress=mock.Mock(),
         )
-        fake._results.put((key, None))
+        fake._results.put((0, key, None))
         OrganizerTab._collect_thumbnails(fake)
         self.assertIn(key, fake._failed)
         fake._redraw.assert_called()
@@ -187,6 +188,7 @@ class PasswordWhileHiddenTests(unittest.TestCase):
         fake = types.SimpleNamespace(
             root=types.SimpleNamespace(state=lambda: "withdrawn"),
             _show_from_tray=lambda: order.append("show"),
+            _cancel=threading.Event(),
         )
         fake._ensure_visible = lambda: ui.PdfToolApp._ensure_visible(fake)
         event = threading.Event()

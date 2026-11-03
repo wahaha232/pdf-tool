@@ -5,7 +5,7 @@ import os
 import pikepdf
 
 from .config import LEVELS, normalize_level
-from .pdfops import count_pages, ensure_distinct, remove_quietly
+from .pdfops import count_pages, ensure_distinct, ensure_pdf_file, has_visible_content, remove_quietly
 from .proc import ProcessCancelled, ProcessTimeout, run_process
 
 
@@ -37,12 +37,13 @@ def build_gs_args(gs_exe, src, dst, level, password=None):
     return args
 
 
-def _output_pages(path):
+def _output_info(path):
+    """回傳 (頁數, 是否有可見內容)；打不開時回傳 (None, False)。"""
     try:
         with pikepdf.open(path) as pdf:
-            return len(pdf.pages)
+            return len(pdf.pages), has_visible_content(pdf)
     except pikepdf.PdfError:
-        return None
+        return None, False
 
 
 def compress_pdf(src, dst, level, gs_exe, timeout=300, cancel_event=None, password=None):
@@ -65,6 +66,7 @@ def compress_pdf(src, dst, level, gs_exe, timeout=300, cancel_event=None, passwo
     if not os.path.isfile(src):
         raise FileNotFoundError(f"找不到來源檔案：{src}")
     ensure_distinct(src, dst)
+    ensure_pdf_file(src)
     args = build_gs_args(gs_exe, src, dst + ".part", level, password)
     # pikepdf 打不開（損壞）時仍交給 Ghostscript 試試，只是無法比對頁數。
     pages = count_pages(src, password)
@@ -98,7 +100,12 @@ def compress_pdf(src, dst, level, gs_exe, timeout=300, cancel_event=None, passwo
         result["message"] = "Ghostscript 未產生輸出檔"
         return result
 
-    out_pages = _output_pages(part)
+    out_pages, visible = _output_info(part)
+    # 來源 pikepdf 打不開（頁數未知）時無法比對頁數，至少要確認輸出不是只有空白頁。
+    if pages is None and out_pages and not visible:
+        remove_quietly(part)
+        result["message"] = "Ghostscript 讀不到來源內容（輸出只有空白頁），未產生輸出檔"
+        return result
     if out_pages is None or out_pages == 0 or (pages is not None and out_pages != pages):
         remove_quietly(part)
         found = "無法開啟" if out_pages is None else f"{out_pages} 頁"

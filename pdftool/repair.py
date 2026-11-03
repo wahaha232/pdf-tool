@@ -10,7 +10,8 @@ import pikepdf
 
 from .compress import gs_output_path
 from .pageops import save_pdf
-from .pdfops import OperationCancelled, PasswordIncorrectError, PdfToolError, ensure_distinct, remove_quietly
+from .pdfops import (OperationCancelled, PasswordIncorrectError, PdfToolError, ensure_distinct, ensure_pdf_file,
+                     has_visible_content, remove_quietly)
 from .proc import ProcessCancelled, ProcessTimeout, run_process
 
 
@@ -20,6 +21,7 @@ def repair_pdf(src, dst, gs_exe=None, password=None, timeout=300, cancel_event=N
     if not os.path.isfile(src):
         raise FileNotFoundError(f"找不到檔案：{src}")
     ensure_distinct(src, dst)
+    ensure_pdf_file(src)
     try:
         pdf = pikepdf.open(src, password="" if password is None else password)
     except pikepdf.PasswordError as exc:
@@ -63,8 +65,11 @@ def _repair_with_ghostscript(src, dst, gs_exe, timeout, reason, password=None, c
             raise PdfToolError("Ghostscript 也無法修復：" + (detail or f"結束碼 {returncode}"))
         with pikepdf.open(part) as fixed:
             pages = len(fixed.pages)
+            blank = not has_visible_content(fixed)
         if pages == 0:
             raise PdfToolError("修復後沒有任何頁面")
+        if blank:
+            raise PdfToolError("Ghostscript 讀不到任何內容（輸出只有空白頁），無法修復")
         os.replace(part, dst)
         warnings = [reason] + [line for line in lines if line.startswith("****")]
     except ProcessCancelled as exc:

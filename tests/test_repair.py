@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 import pikepdf
-from support import PROJECT  # noqa: F401
+from support import PROJECT
 
 from pdftool.gsfind import find_ghostscript
 from pdftool.pdfops import PdfToolError
@@ -71,7 +71,9 @@ class RepairTests(unittest.TestCase):
         # 找不到 qpdf 修不好、Ghostscript 修得好的穩定樣本，直接驗證 Ghostscript 重寫這條路徑。
         from pdftool.repair import _repair_with_ghostscript
 
-        src = self._write("ok.pdf", self.data)
+        # 要用有內容的檔案：只有空白頁的輸出會被判定為「Ghostscript 讀不到內容」。
+        with open(os.path.join(PROJECT, "testdata", "plain.pdf"), "rb") as fh:
+            src = self._write("ok.pdf", fh.read())
         dst = os.path.join(self.tmp.name, "fixed.pdf")
         result = _repair_with_ghostscript(src, dst, GS, 60, "qpdf 無法開啟")
         self.assertEqual(result["method"], "ghostscript")
