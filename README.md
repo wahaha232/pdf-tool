@@ -74,7 +74,12 @@ Windows 桌面小工具，使用 Python 3.10 以上與 tkinter 開發，介面�
   - 第一次縮到通知區域時會跳出提示；視窗藏著時處理完成也會跳出通知，這項可以關閉。
 - **外部程式**：顯示 Ghostscript 和 Tesseract 的版本、位置，以及可用的 OCR 語言。
 
-偏好設定存在 `%APPDATA%\PDFTool\settings.json`，換版本或重新打包都會保留。
+偏好設定的存放位置：
+
+- **exe 版**：存在 `PDFTool.exe` 旁邊的 `settings.json`，整個資料夾複製到別台電腦或 USB 時偏好會一起帶走。資料夾不能寫入（例如放在 `Program Files`）時，改存 `%APPDATA%\PDFTool\settings.json`。
+- **原始碼版**：存在 `%APPDATA%\PDFTool\settings.json`。
+- 從 1.2.0 以前的版本更新時，exe 旁邊還沒有 `settings.json` 會先沿用 `%APPDATA%` 的舊設定，下次修改設定就會存到 exe 旁邊。
+- 重新打包會清空 `dist\PDFTool`，偏好設定會回到預設值（或沿用 `%APPDATA%` 的舊設定）。
 
 結束程式時，如果還有檔案在處理，或「頁面整理」的結果還沒儲存，會先詢問。
 
@@ -138,6 +143,8 @@ Windows 桌面小工具，使用 Python 3.10 以上與 tkinter 開發，介面�
 
 雙擊 `dist\PDFTool\PDFTool.exe`。整個 `PDFTool` 資料夾要一起保留或複製，`_internal` 子資料夾不能刪。
 
+exe 版是免安裝的攜帶版：用 `--bundle-gs --bundle-ocr` 打包時，Ghostscript、Tesseract、語言檔和 VC 執行階段都在資料夾裡，`config.json` 和偏好設定也存在資料夾內，整個資料夾複製到 USB 或別台電腦就能直接執行，不寫登錄檔。
+
 ### 方式二：從原始碼執行
 
 ```powershell
@@ -183,6 +190,11 @@ python -m venv .venv
 - **`--skip-build`**：只做驗證，不重新打包。
 
 ## 更新紀錄
+
+### 1.2.1
+
+- 攜帶版：exe 版的偏好設定改存在 `PDFTool.exe` 旁邊，整個資料夾帶著走；資料夾不能寫入時才存 `%APPDATA%`，並會沿用舊版存在 `%APPDATA%` 的設定。
+- 打包後的自我檢查新增偏好設定位置檢查（settings_portable）。
 
 ### 1.2.0
 

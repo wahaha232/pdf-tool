@@ -49,9 +49,15 @@ def _self_check(config):
             gs_ran = bool(result["ok"] or result["bigger"])
     render_ok, ocr_ran = _check_render_and_ocr(config)
     image_formats = _check_image_formats()
+    from .config import app_dir
+    from .settings import settings_path
+
+    prefs = settings_path()
     return {
         "frozen": bool(getattr(sys, "frozen", False)),
         "config_path": config["config_path"],
+        "settings_path": prefs,
+        "settings_portable": os.path.normcase(os.path.dirname(prefs)) == os.path.normcase(app_dir()),
         "ghostscript_available": config["ghostscript_available"],
         "ghostscript_path": config["ghostscript_path"],
         "ghostscript_source": config["ghostscript_source"],

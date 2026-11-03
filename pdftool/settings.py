@@ -1,12 +1,21 @@
-"""使用者偏好設定（外觀主題、縮到圖示區），由「設定」分頁修改，存在 %APPDATA%\\PDFTool\\settings.json。
+"""使用者偏好設定（外觀主題、縮到圖示區），由「設定」分頁修改。
 
-和 config.json 分開：config.json 是放在程式旁邊、手動編輯的進階設定（外部程式路徑等），
-settings.json 是介面上按一按就會改的偏好，存在使用者資料夾，換版本或重新打包都會保留。
+和 config.json 分開：config.json 是手動編輯的進階設定（外部程式路徑等），
+settings.json 是介面上按一按就會改的偏好。
+
+存放位置：
+- 打包成 exe：存在 exe 旁邊，整個資料夾複製到別台電腦或 USB 時偏好會一起帶走；
+  資料夾不能寫入（例如放在 Program Files）時才改存 %APPDATA%\\PDFTool\\settings.json。
+- 原始碼執行：存在 %APPDATA%\\PDFTool\\settings.json。
 """
 
+import functools
 import json
 import os
+import sys
+import tempfile
 
+SETTINGS_NAME = "settings.json"
 THEMES = ("system", "light", "dark")
 DEFAULTS = {
     "theme": "system",            # system：跟隨 Windows 的淺色／深色模式
@@ -16,14 +25,52 @@ DEFAULTS = {
 }
 
 
-def settings_path():
+def appdata_settings_path():
     base = os.environ.get("APPDATA") or os.path.expanduser("~")
-    return os.path.join(base, "PDFTool", "settings.json")
+    return os.path.join(base, "PDFTool", SETTINGS_NAME)
 
 
-def load_settings(path=None):
-    """讀取設定；檔案不存在、損壞或欄位不正確時，該欄位使用預設值。"""
-    path = path or settings_path()
+@functools.lru_cache(maxsize=None)
+def _writable(folder):
+    """實際建立一個暫存檔測試；os.access 在 Windows 上看不出 Program Files 這類權限限制。"""
+    try:
+        fd, probe = tempfile.mkstemp(prefix=".write-test-", dir=folder)
+    except OSError:
+        return False
+    os.close(fd)
+    try:
+        os.remove(probe)
+    except OSError:
+        pass
+    return True
+
+
+def settings_path(frozen=None, folder=None):
+    """frozen、folder 給測試用；預設依目前是否為打包後的 exe 判斷。"""
+    if frozen is None:
+        frozen = bool(getattr(sys, "frozen", False))
+    if frozen:
+        if folder is None:
+            from .config import app_dir  # config 匯入 gsfind，延後匯入讓本模組保持輕量
+
+            folder = app_dir()
+        if _writable(folder):
+            return os.path.join(folder, SETTINGS_NAME)
+    return appdata_settings_path()
+
+
+def load_settings(path=None, fallback=None):
+    """讀取設定；檔案不存在、損壞或欄位不正確時，該欄位使用預設值。
+
+    沒有指定 path 且 exe 旁邊還沒有設定檔時，沿用舊版存在 %APPDATA% 的設定（fallback），
+    之後儲存就會寫到 exe 旁邊。
+    """
+    if path is None:
+        path = settings_path()
+        if fallback is None and path != appdata_settings_path():
+            fallback = appdata_settings_path()
+    if fallback and not os.path.isfile(path) and os.path.isfile(fallback):
+        path = fallback
     settings = dict(DEFAULTS)
     try:
         with open(path, encoding="utf-8") as fh:
