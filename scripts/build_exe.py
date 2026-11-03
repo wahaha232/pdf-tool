@@ -265,7 +265,7 @@ def self_check(expect_bundled=False, expect_ocr=False):
         result = json.load(fh)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if completed.returncode != 0 or not all(result.get(k) for k in ("ok", "frozen", "drag_and_drop", "encryption_roundtrip", "render_ok",
-                                       "thumbnail_ok", "theme_ok", "tray_ok")):
+                                       "thumbnail_ok", "theme_ok", "tray_ok", "image_ok")):
         raise SystemExit("自我檢查結果不完整，請看上面的內容")
     if expect_bundled and not (result.get("ghostscript_source") == "bundled" and result.get("ghostscript_ran")):
         raise SystemExit("exe 沒有使用內建的 Ghostscript，或內建的 Ghostscript 無法壓縮")

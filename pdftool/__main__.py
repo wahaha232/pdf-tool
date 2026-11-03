@@ -48,6 +48,7 @@ def _self_check(config):
                                   config["ghostscript_path"], timeout=60)
             gs_ran = bool(result["ok"] or result["bigger"])
     render_ok, ocr_ran = _check_render_and_ocr(config)
+    image_formats = _check_image_formats()
     return {
         "frozen": bool(getattr(sys, "frozen", False)),
         "config_path": config["config_path"],
@@ -60,12 +61,30 @@ def _self_check(config):
         "encryption_roundtrip": unlock_ok,
         "ghostscript_ran": gs_ran,
         "render_ok": render_ok,
+        "image_formats": image_formats,
+        "image_ok": all(image_formats.values()),
         "ocr_available": config["ocr_available"],
         "ocr_languages": config["ocr_languages"],
         "tesseract_path": config["tesseract_path"],
         "tesseract_bundled": config["tesseract_bundled"],
         "ocr_ran": ocr_ran,
     }
+
+
+def _check_image_formats():
+    """圖片分頁用到的編碼器（JPG、PNG、WebP、BMP、TIFF、PDF）都要能用；打包時漏掉外掛就會失敗。"""
+    from PIL import Image
+
+    from .imgtools import CONVERT_TARGETS, encode
+
+    image = Image.new("RGB", (16, 16), "red")
+    results = {}
+    for fmt in CONVERT_TARGETS:
+        try:
+            results[fmt] = len(encode(image, {}, fmt, None)) > 0
+        except Exception:
+            results[fmt] = False
+    return results
 
 
 def _check_render_and_ocr(config):

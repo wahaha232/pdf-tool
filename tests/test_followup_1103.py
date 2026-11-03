@@ -13,6 +13,7 @@ from support import PROJECT  # noqa: F401
 from test_pageops import make_pdf
 
 import pdftool.ui as ui
+import pdftool.ui_results as ui_results
 from pdftool.batch import BatchRunner
 from pdftool.compress import compress_pdf
 from pdftool.gsfind import find_ghostscript
@@ -115,26 +116,25 @@ class HeadlessFollowupTests(unittest.TestCase):
     def test_result_row_open_folder_and_copy(self):
         out = make_pdf(os.path.join(self.tmp.name, "a_compressed.pdf"), 1)
         src = make_pdf(os.path.join(self.tmp.name, "a.pdf"), 1)
-        item = self.app._add_result_row(("a.pdf", "壓縮", "", "", "", "", "成功"), "ok", output=out, source=src)
-        self.assertEqual(self.app._row_target(item), (out, True))
-        self.app._menu_item = item
-        with mock.patch.object(ui.os, "startfile", create=True) as startfile:
-            self.app._menu_action("open")
+        item = self.app.results.add(("a.pdf", "壓縮", "", "", "", "", "成功"), "ok", output=out, source=src)
+        self.assertEqual(self.app.results.target(item), (out, True))
+        with mock.patch.object(ui_results.os, "startfile", create=True) as startfile:
+            self.app.results.menu_action("open", item)
         startfile.assert_called_once_with(out)
-        with mock.patch.object(ui.subprocess, "Popen") as popen:
-            self.app._menu_action("folder")
+        with mock.patch.object(ui_results.subprocess, "Popen") as popen:
+            self.app.results.menu_action("folder", item)
         self.assertIn("/select,", popen.call_args[0][0])
         self.assertIn(os.path.normpath(out), popen.call_args[0][0])
-        self.app._menu_action("copy")
+        self.app.results.menu_action("copy", item)
         self.assertEqual(self.root.clipboard_get(), os.path.normpath(out))
 
     def test_failed_row_falls_back_to_source(self):
         src = make_pdf(os.path.join(self.tmp.name, "b.pdf"), 1)
-        item = self.app._add_result_row(("b.pdf", "壓縮", "", "", "", "", "失敗"), "fail", output=None, source=src)
-        self.assertEqual(self.app._row_target(item), (src, False))
-        gone = self.app._add_result_row(("x.pdf",) + ("",) * 6, "fail", output=None,
+        item = self.app.results.add(("b.pdf", "壓縮", "", "", "", "", "失敗"), "fail", output=None, source=src)
+        self.assertEqual(self.app.results.target(item), (src, False))
+        gone = self.app.results.add(("x.pdf",) + ("",) * 6, "fail", output=None,
                                         source=os.path.join(self.tmp.name, "missing.pdf"))
-        self.assertEqual(self.app._row_target(gone), (None, False))
+        self.assertEqual(self.app.results.target(gone), (None, False))
 
     # ---- D、E：頁面整理的縮圖 ----
     def test_open_new_file_resets_thumbnails(self):
