@@ -91,7 +91,7 @@ def save_pdf(pdf, dst):
         ensure_distinct(source, dst)
     part = dst + ".part"
     try:
-        pdf.save(part)
+        pdf.save(part, fix_metadata_version=False)
         os.replace(part, dst)
     except Exception:
         remove_quietly(part)

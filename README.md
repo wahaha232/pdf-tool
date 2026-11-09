@@ -181,7 +181,7 @@ python -m venv .venv
   - 有內建 Ghostscript 或 OCR 時，exe 是否使用內建的那一份，並實際壓縮一次、辨識一次
   - 報告裡的 `ok` 反映上述所有項目的實際結果，任一項失敗 exe 會回傳結束碼 1
 - **版本資訊**：exe 的「內容 → 詳細資料」會顯示版本，取自 `pdftool/__init__.py` 的 `__version__`。
-- **排除用不到的模組**：PIL 的 AVIF 圖片支援、lxml、SSL 都不會打包進去，約省 15 MB。
+- **排除用不到的模組**：PIL 的 AVIF 圖片支援、lxml、SSL 都不會打包進去，約省 15 MB。（因為沒有 lxml，程式存檔時都要帶 `fix_metadata_version=False`，否則含 XMP 的 PDF 會存檔失敗。）
 - **`--bundle-gs`**：複製本機的 `gswin64c.exe`、`gsdll64.dll` 與授權說明，約 25 MB。
 - **`--bundle-ocr`**：複製本機的 `tesseract.exe`，以及它實際需要的 DLL（用 pefile 分析），再加上語言檔與授權說明，約 65 MB，其中語言檔佔 44 MB。
   - **去除除錯資訊**：複製完會用 GNU `strip --strip-debug` 去除除錯資訊。`libtesseract-5.dll` 會從 97 MB 變成 4 MB，程式碼不變，辨識結果也相同。
@@ -193,6 +193,10 @@ python -m venv .venv
 - **`--skip-build`**：只做驗證，不重新打包。
 
 ## 更新紀錄
+
+### 1.2.2
+
+- 修正 exe 版「解除複製限制」遇到含 XMP 中繼資料的 PDF 時失敗（`PdfError: While trying to update XMP metadata`）。原因是打包時排除了 lxml，而 pikepdf 存檔時預設會用 lxml 更新 XMP 裡的 PDF 版本；現在所有存檔都不再更新 XMP（XMP 原樣保留），合併、拆分、移除／提取頁面、頁面整理、修復、OCR 也一併修正。
 
 ### 1.2.1
 

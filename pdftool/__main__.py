@@ -10,7 +10,7 @@ from .config import default_config_path, load_config
 from .ui import DND_AVAILABLE, PdfToolApp, create_root
 
 
-_REQUIRED_CHECKS = ("encryption_roundtrip", "render_ok", "thumbnail_ok", "theme_ok", "tray_ok")
+_REQUIRED_CHECKS = ("encryption_roundtrip", "unlock_xmp_ok", "render_ok", "thumbnail_ok", "theme_ok", "tray_ok")
 _OPTIONAL_CHECKS = ("ghostscript_ran", "ocr_ran")  # None 表示沒有這項外部程式，不算失敗
 
 
@@ -18,6 +18,37 @@ def all_checks_passed(report):
     """自我檢查的 ok：必要項目都成功，而且有執行的外部程式（Ghostscript、OCR）也都成功。"""
     return (all(report.get(key) is True for key in _REQUIRED_CHECKS)
             and all(report.get(key) is not False for key in _OPTIONAL_CHECKS))
+
+
+def _check_unlock_with_xmp():
+    """含 XMP（有 pdf:PDFVersion）的加密檔要能解除限制。
+
+    exe 沒有打包 lxml，pikepdf 存檔若去更新 XMP 版本就會失敗（1.2.1 的 BUG）。
+    """
+    import tempfile
+
+    import pikepdf
+
+    from .pdfops import inspect_pdf, unlock_pdf
+
+    xmp = (b'<?xpacket begin="\xef\xbb\xbf" id="W5M0MpCehiHzreSzNTczkc9d"?>'
+           b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+           b'<rdf:Description rdf:about="" xmlns:pdf="http://ns.adobe.com/pdf/1.3/" pdf:PDFVersion="1.4"/>'
+           b'</rdf:RDF></x:xmpmeta><?xpacket end="w"?>')
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = os.path.join(tmp, "xmp.pdf"), os.path.join(tmp, "xmp_out.pdf")
+            with pikepdf.new() as pdf:
+                pdf.add_blank_page()
+                pdf.Root.Metadata = pdf.make_stream(xmp, Type=pikepdf.Name.Metadata, Subtype=pikepdf.Name.XML)
+                pdf.save(src, fix_metadata_version=False,
+                         encryption=pikepdf.Encryption(owner="selfcheck", user="", R=4, aes=False, metadata=False,
+                                                       allow=pikepdf.Permissions(extract=False)))
+            unlock_pdf(src, dst)
+            info = inspect_pdf(dst)
+            return not info["encrypted"] and info["can_copy"]
+    except Exception:
+        return False
 
 
 def _self_check(config):
@@ -34,6 +65,7 @@ def _self_check(config):
                                                    allow=pikepdf.Permissions(extract=False)))
     with pikepdf.open(io.BytesIO(locked.getvalue())) as reopened:
         unlock_ok = reopened.is_encrypted and not reopened.allow.extract
+    unlock_xmp_ok = _check_unlock_with_xmp()
     # 有 Ghostscript 時實際跑一次壓縮；「壓縮後變大而保留原檔」也代表 Ghostscript 正常執行。
     gs_ran = None
     if config["ghostscript_available"]:
@@ -65,6 +97,7 @@ def _self_check(config):
         "pikepdf": pikepdf.__version__,
         "pikepdf_roundtrip_bytes": len(buffer.getvalue()),
         "encryption_roundtrip": unlock_ok,
+        "unlock_xmp_ok": unlock_xmp_ok,
         "ghostscript_ran": gs_ran,
         "render_ok": render_ok,
         "image_formats": image_formats,

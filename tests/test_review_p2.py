@@ -137,11 +137,11 @@ class SelfCheckOkTests(unittest.TestCase):
     def test_ok_reflects_results(self):
         from pdftool.__main__ import all_checks_passed
 
-        good = {"encryption_roundtrip": True, "render_ok": True, "thumbnail_ok": True, "theme_ok": True,
+        good = {"encryption_roundtrip": True, "unlock_xmp_ok": True, "render_ok": True, "thumbnail_ok": True, "theme_ok": True,
                 "tray_ok": True, "ghostscript_ran": None, "ocr_ran": None}
         self.assertTrue(all_checks_passed(good))
         for key, bad in (("render_ok", False), ("ghostscript_ran", False), ("ocr_ran", False),
-                         ("encryption_roundtrip", False), ("tray_ok", False)):
+                         ("encryption_roundtrip", False), ("unlock_xmp_ok", False), ("tray_ok", False)):
             with self.subTest(key=key):
                 self.assertFalse(all_checks_passed(dict(good, **{key: bad})))
 

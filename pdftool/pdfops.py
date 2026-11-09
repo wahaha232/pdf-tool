@@ -126,7 +126,7 @@ def unlock_pdf(src, dst, password=None):
         raise PdfToolError(f"無法開啟 PDF：{exc}") from exc
     part = dst + ".part"
     try:
-        pdf.save(part)
+        pdf.save(part, fix_metadata_version=False)
         pdf.close()
         os.replace(part, dst)
     except Exception:
