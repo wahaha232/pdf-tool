@@ -75,6 +75,7 @@ class PdfToolApp:
         self.output_mode = tk.StringVar(value="beside")
         self._output_dir = None
         self.output_dir_var = tk.StringVar(value="（尚未選擇）")
+        self.overwrite_var = tk.BooleanVar(value=False)  # 壓縮／解除限制完成後覆蓋原始檔案
         self.palette = apply_theme(root, resolve_theme(self.settings["theme"]))
         self._build()
         self._apply_palette()
@@ -244,6 +245,7 @@ class PdfToolApp:
                         command=self._ensure_output_dir).pack(side="left", padx=(14, 0))
         ttk.Button(output_box, text="選擇…", command=self._choose_output_dir).pack(side="left", padx=(8, 10))
         ttk.Label(output_box, textvariable=self.output_dir_var, style="Muted.TLabel").pack(side="left")
+        ttk.Checkbutton(output_box, text="壓縮／解除限制後覆蓋原始檔案", variable=self.overwrite_var).pack(side="right")
 
         # ---- 動作 ----
         actions = ttk.Frame(main)
@@ -446,6 +448,17 @@ class PdfToolApp:
             parent=self.root,
         )
 
+    def _confirm_overwrite(self, files):
+        """勾選「覆蓋原始檔案」時，處理前確認一次（覆蓋後無法復原）。"""
+        if not self.overwrite_var.get():
+            return True
+        return messagebox.askyesno(
+            "覆蓋原始檔案",
+            f"成功處理的 {len(files)} 個檔案會直接取代原始檔案，無法復原。\n"
+            "（壓縮後沒有變小的檔案會維持原樣。）\n\n確定要覆蓋嗎？",
+            parent=self.root,
+        )
+
     def _start_compress(self):
         if not self.config.get("ghostscript_available"):
             messagebox.showerror(
@@ -460,6 +473,8 @@ class PdfToolApp:
             return
         if not self._confirm_signature(files):
             return
+        if not self._confirm_overwrite(files):
+            return
         self._start("compress", files, self.level_var.get())
 
     def _start_unlock(self):
@@ -468,6 +483,8 @@ class PdfToolApp:
             messagebox.showinfo("沒有檔案", "請先加入 PDF 檔案。", parent=self.root)
             return
         if not self._confirm_signature(files):
+            return
+        if not self._confirm_overwrite(files):
             return
         self._start("unlock", files, None)
 
@@ -561,6 +578,7 @@ class PdfToolApp:
             return
         self._busy = True
         self._action = action
+        self._overwrite = bool(self.overwrite_var.get()) and action in ("compress", "unlock")
         self._cancel.clear()
         for button in self._action_buttons:
             button.configure(state="disabled")
@@ -574,7 +592,8 @@ class PdfToolApp:
 
     def _run(self, action, files, level, output_dir=None, options=None):
         try:
-            runner = BatchRunner(self.config, self._cancel, self._queue.put, output_dir)
+            runner = BatchRunner(self.config, self._cancel, self._queue.put, output_dir,
+                                 overwrite=getattr(self, "_overwrite", False))
             summary = runner.run(
                 action, files, level=level, password_provider=self._ask_password, options=options
             )

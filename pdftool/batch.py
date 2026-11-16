@@ -16,12 +16,14 @@ _ACTION_LABELS = {"compress": "壓縮", "unlock": "解除限制", "repair": "修
 
 
 class BatchRunner:
-    def __init__(self, config, cancel_event, emit, output_dir=None):
+    def __init__(self, config, cancel_event, emit, output_dir=None, overwrite=False):
         self.config = config
         self.cancel = cancel_event
         self.emit = emit
         # None：輸出檔放在原檔旁邊；否則全部輸出到這個資料夾。
         self.output_dir = output_dir
+        # True：壓縮／解除限制成功後，用結果取代原檔（先輸出到暫存檔，成功才取代）。
+        self.overwrite = overwrite
 
     def run(self, action, files, level=None, password_provider=None, options=None):
         """action：compress、unlock、repair、ocr。options 目前只有 OCR 用：langs、skip_text。
@@ -82,11 +84,31 @@ class BatchRunner:
         row.update(kw)
         return row
 
+    def _target(self, path, suffix):
+        """輸出路徑；覆蓋模式先寫到原檔旁邊的暫存檔，成功後才由 _commit 取代原檔。"""
+        if self.overwrite:
+            return build_output_path(path, "pdftool-tmp", os.path.dirname(path))
+        return build_output_path(path, suffix, self.output_dir)
+
+    def _commit(self, path, dst):
+        """覆蓋模式：用 dst 取代原檔並回傳原檔路徑；取代失敗（例如檔案被開啟中）時刪掉暫存檔並拋出 OSError。"""
+        if not self.overwrite or not dst:
+            return dst
+        try:
+            os.replace(dst, path)
+        except OSError as exc:
+            try:
+                os.remove(dst)
+            except OSError:
+                pass
+            raise OSError(f"無法覆蓋原始檔案（可能被其他程式開啟中），原檔未變動：{exc}") from exc
+        return path
+
     def _compress_one(self, path, level, password_provider=None):
         started = time.monotonic()
         try:
             before = os.path.getsize(path)
-            dst = build_output_path(path, "compressed", self.output_dir)
+            dst = self._target(path, "compressed")
             result, failed = self._with_password(
                 path, "壓縮",
                 lambda pw: compress_pdf(path, dst, level, self.config["ghostscript_path"],
@@ -98,6 +120,13 @@ class BatchRunner:
             return self._row(path, "壓縮", status="失敗", message=str(exc))
         if failed:
             return failed
+        if result["ok"]:
+            try:
+                result["output"] = self._commit(path, dst)
+            except OSError as exc:
+                return self._row(path, "壓縮", before=format_size(before), status="失敗", message=str(exc))
+            if self.overwrite:
+                result["message"] = "壓縮完成，已覆蓋原始檔案"
 
         row = self._row(
             path,
@@ -154,7 +183,7 @@ class BatchRunner:
                     status="已取消",
                     message="未提供開啟密碼",
                 )
-        dst = build_output_path(path, "unlocked", self.output_dir)
+        dst = self._target(path, "unlocked")
         started = time.monotonic()
         try:
             unlock_pdf(path, dst, password)
@@ -169,6 +198,10 @@ class BatchRunner:
         except (OSError, PdfToolError) as exc:
             return self._row(path, "解除限制", status="失敗", message=str(exc))
         after = os.path.getsize(dst)
+        try:
+            out = self._commit(path, dst)
+        except OSError as exc:
+            return self._row(path, "解除限制", before=format_size(before), status="失敗", message=str(exc))
         return self._row(
             path,
             "解除限制",
@@ -177,8 +210,8 @@ class BatchRunner:
             change=format_change_ratio(before, after),
             status="成功，已移除限制",
             ok=True,
-            output=dst,
-            message="已另存為未加密檔案",
+            output=out,
+            message="已覆蓋原始檔案（已移除限制）" if self.overwrite else "已另存為未加密檔案",
             duration=format_duration(time.monotonic() - started),
         )
 
